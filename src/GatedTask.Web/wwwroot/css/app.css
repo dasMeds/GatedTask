@@ -2920,14 +2920,13 @@ input[type="file"].text-input::file-selector-button:hover {
 }
 
 .proof-tray {
-  margin-top: 12px;
-  padding: 10px 12px;
-  border-left: 2px solid var(--border-strong);
-  background-color: var(--bg-subtle);
-  border-radius: 0 var(--radius-md) var(--radius-md) 0;
+  margin-top: 10px;
+  padding: 4px 0 4px 14px;
+  border-left: 2px solid var(--border-default);
+  background-color: transparent;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
 }
 
 .proof-entry {
@@ -2935,15 +2934,20 @@ input[type="file"].text-input::file-selector-button:hover {
   align-items: center;
   justify-content: space-between;
   gap: 14px;
-  padding: 13px 15px;
-  border: 1px solid var(--border-default);
+  padding: 10px 6px;
+  border: none;
+  border-top: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
-  background-color: var(--bg-surface);
-  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+  background-color: transparent;
+  transition: background-color 0.12s ease;
+}
+
+.proof-entry:first-child {
+  border-top: none;
 }
 
 .proof-entry:hover {
-  border-color: var(--border-strong);
+  background-color: var(--bg-hover);
 }
 
 .proof-entry-left {
@@ -3057,10 +3061,10 @@ input[type="file"].text-input::file-selector-button:hover {
   justify-content: space-between;
   gap: 12px;
   width: 100%;
-  padding: 10px 14px;
+  padding: 9px 10px;
   border-radius: var(--radius-sm);
-  border: 1px solid var(--border-default);
-  background-color: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  background-color: transparent;
 }
 
 .task-ref-main {
