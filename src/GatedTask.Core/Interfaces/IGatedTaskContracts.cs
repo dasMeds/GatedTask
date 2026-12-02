@@ -171,6 +171,24 @@ public interface IGatedTaskRepository
     /// <summary>Deletes a task attachment by ID and returns the deleted record if it existed.</summary>
     Task<TaskAttachment?> DeleteTaskAttachmentAsync(Guid taskId, Guid attachmentId, TimelineEvent? auditEvent = null, CancellationToken cancellationToken = default);
 
+    /// <summary>Registers a new user account in persistent storage.</summary>
+    Task<UserAccount> CreateUserAsync(UserAccount user, CancellationToken cancellationToken = default);
+
+    /// <summary>Looks up a user account by normalized email address, or null if not registered.</summary>
+    Task<UserAccount?> GetUserByEmailAsync(string email, CancellationToken cancellationToken = default);
+
+    /// <summary>Looks up a user account by ID, or null if not found.</summary>
+    Task<UserAccount?> GetUserByIdAsync(Guid userId, CancellationToken cancellationToken = default);
+
+    /// <summary>Persists a cookie authentication session token.</summary>
+    Task<AuthSession> CreateSessionAsync(AuthSession session, CancellationToken cancellationToken = default);
+
+    /// <summary>Resolves the active user for a non-expired session token, or null if invalid/expired.</summary>
+    Task<UserAccount?> GetUserBySessionTokenAsync(string token, CancellationToken cancellationToken = default);
+
+    /// <summary>Revokes a session token on logout.</summary>
+    Task DeleteSessionAsync(string token, CancellationToken cancellationToken = default);
+
     /// <summary>Atomically transitions task status while enforcing <see cref="ITaskCompletionGate"/> for Completed.</summary>
     Task<GroupTask> TransitionTaskStatusAsync(
         Guid taskId,

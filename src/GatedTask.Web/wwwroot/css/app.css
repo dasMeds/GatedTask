@@ -2572,6 +2572,70 @@ input[type="file"].text-input::file-selector-button:hover {
   gap: 6px;
 }
 
+/* --- Login & Register Screen + User Session Chip --- */
+.auth-screen {
+  min-height: 100dvh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 16px;
+  background-color: var(--bg-app);
+}
+
+.auth-card {
+  width: 100%;
+  max-width: 420px;
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.auth-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.auth-title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.auth-actions-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.user-session-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 6px 3px 4px;
+  border-radius: 999px;
+  border: 1px solid var(--border-default);
+  background-color: var(--bg-elevated);
+}
+
+.user-badge-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#activityFilterBar {
+  margin-bottom: 10px;
+}
+
 /* --- Responsive Breakpoints --- */
 @media (max-width: 1200px) {
   .stage-grid,
@@ -2649,4 +2713,130 @@ input[type="file"].text-input::file-selector-button:hover {
   .inspect-decision-actions {
     flex-wrap: wrap;
   }
+}
+
+/* --- Multi-Choice File Extensions Picker --- */
+.ext-picker-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  background-color: var(--bg-canvas);
+}
+
+.ext-preset-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.ext-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 210px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.ext-group-label {
+  display: block;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+  margin-bottom: 5px;
+}
+
+.ext-chip-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ext-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border: 1px solid var(--border-default);
+  border-radius: 999px;
+  background-color: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-family: var(--font-mono);
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.ext-chip:hover {
+  border-color: var(--text-muted);
+  color: var(--text-primary);
+}
+
+.ext-chip input[type="checkbox"] {
+  margin: 0;
+  width: 13px;
+  height: 13px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.ext-chip.selected {
+  border-color: var(--accent);
+  background-color: rgba(59, 130, 246, 0.15);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.ext-summary-line {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  line-height: 1.4;
+}
+
+/* --- Enhanced Highlight UX & Code Highlighting --- */
+.highlight-mode-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  margin-bottom: 8px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  background-color: var(--bg-elevated);
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.proof-viewer-toolbar-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.doc-highlight.hl-pulse,
+.proof-comment-card.pulse {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.code-viewer .doc-highlight {
+  border-radius: 3px;
+  padding: 1px 0;
+  color: var(--hl-fg);
+}
+
+.code-viewer .doc-highlight span {
+  color: inherit;
+}
+
+.proof-comment-card[data-feed-ann-id] {
+  cursor: pointer;
 }

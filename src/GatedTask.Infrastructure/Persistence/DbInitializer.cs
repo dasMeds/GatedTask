@@ -1,6 +1,7 @@
 using GatedTask.Core.Enums;
 using GatedTask.Core.Interfaces;
 using GatedTask.Core.Models;
+using GatedTask.Core.Services;
 using Microsoft.Extensions.Logging;
 
 namespace GatedTask.Infrastructure.Persistence;
@@ -152,6 +153,24 @@ public sealed class DbInitializer
             FOREIGN KEY (UploadedByMemberId) REFERENCES GroupMembers(Id) ON DELETE SET NULL
         );
 
+        CREATE TABLE IF NOT EXISTS Users (
+            Id TEXT PRIMARY KEY,
+            FullName TEXT NOT NULL,
+            Email TEXT NOT NULL UNIQUE,
+            PasswordHash TEXT NOT NULL,
+            DefaultRole TEXT NOT NULL DEFAULT 'Contributor',
+            AvatarInitials TEXT NOT NULL,
+            CreatedAtUtc TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS UserSessions (
+            Token TEXT PRIMARY KEY,
+            UserId TEXT NOT NULL,
+            ExpiresAtUtc TEXT NOT NULL,
+            CreatedAtUtc TEXT NOT NULL,
+            FOREIGN KEY (UserId) REFERENCES Users(Id) ON DELETE CASCADE
+        );
+
         CREATE INDEX IF NOT EXISTS IX_GroupMembers_GroupId ON GroupMembers(GroupId);
         CREATE INDEX IF NOT EXISTS IX_GroupTasks_GroupId_Status ON GroupTasks(GroupId, Status);
         CREATE INDEX IF NOT EXISTS IX_TaskRequirements_TaskId ON TaskRequirements(TaskId, OrderIndex);
@@ -159,6 +178,7 @@ public sealed class DbInitializer
         CREATE INDEX IF NOT EXISTS IX_TimelineEvents_TaskId_CreatedAt ON TimelineEvents(TaskId, CreatedAtUtc);
         CREATE INDEX IF NOT EXISTS IX_ProofAnnotations_SubmissionId ON ProofAnnotations(SubmissionId, CreatedAtUtc);
         CREATE INDEX IF NOT EXISTS IX_TaskAttachments_TaskId ON TaskAttachments(TaskId, AttachmentKind, UploadedAtUtc);
+        CREATE INDEX IF NOT EXISTS IX_UserSessions_UserId ON UserSessions(UserId, ExpiresAtUtc);
         """;
 
     /// <summary>Initializes a new <see cref="DbInitializer"/>.</summary>
@@ -190,6 +210,8 @@ public sealed class DbInitializer
         }
 
         await using var checkConnection = await _db.OpenConnectionAsync(cancellationToken);
+        await EnsureSeedUsersAsync(checkConnection, cancellationToken);
+
         await using var countCmd = checkConnection.CreateCommand();
         countCmd.CommandText = "SELECT COUNT(*) FROM ProjectGroups;";
         var existingCount = Convert.ToInt64(await countCmd.ExecuteScalarAsync(cancellationToken));
@@ -202,6 +224,40 @@ public sealed class DbInitializer
 
         _logger.LogInformation("Seeding initial GatedTask demo data into SQLite database.");
         await SeedAsync(cancellationToken);
+    }
+
+    private static async Task EnsureSeedUsersAsync(Microsoft.Data.Sqlite.SqliteConnection connection, CancellationToken cancellationToken)
+    {
+        await using var userCountCmd = connection.CreateCommand();
+        userCountCmd.CommandText = "SELECT COUNT(*) FROM Users;";
+        var userCount = Convert.ToInt64(await userCountCmd.ExecuteScalarAsync(cancellationToken));
+        if (userCount > 0)
+        {
+            return;
+        }
+
+        var demoUsers = new[]
+        {
+            new UserAccount(Guid.Parse("99999999-9999-9999-9999-999999999901"), "Maya Lin", "maya.lin@university.edu", PasswordHasher.Hash("Password123!"), "Lead"),
+            new UserAccount(Guid.Parse("99999999-9999-9999-9999-999999999902"), "Devon Brooks", "devon.brooks@university.edu", PasswordHasher.Hash("Password123!"), "Reviewer")
+        };
+
+        foreach (var u in demoUsers)
+        {
+            await using var cmd = AppDbContext.CreateCommand(connection, null,
+                """
+                INSERT OR IGNORE INTO Users (Id, FullName, Email, PasswordHash, DefaultRole, AvatarInitials, CreatedAtUtc)
+                VALUES (@Id, @FullName, @Email, @PasswordHash, @DefaultRole, @AvatarInitials, @CreatedAtUtc);
+                """,
+                ("@Id", u.Id.ToString()),
+                ("@FullName", u.FullName),
+                ("@Email", u.Email),
+                ("@PasswordHash", u.PasswordHash),
+                ("@DefaultRole", u.DefaultRole),
+                ("@AvatarInitials", u.AvatarInitials),
+                ("@CreatedAtUtc", u.CreatedAtUtc.ToUniversalTime().ToString("O")));
+            await cmd.ExecuteNonQueryAsync(cancellationToken);
+        }
     }
 
     private static async Task EnsureProofSubmissionColumnsAsync(Microsoft.Data.Sqlite.SqliteConnection connection, CancellationToken cancellationToken)

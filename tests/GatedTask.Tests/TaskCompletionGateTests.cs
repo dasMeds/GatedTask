@@ -238,6 +238,24 @@ public sealed class TaskCompletionGateTests : IDisposable
 
             var groupCounts = await restartedRepo.GetGroupTaskCountsAsync();
             Assert.Equal(1, groupCounts[groupId]);
+
+            // Registered users and cookie sessions persist across SQLite restarts and revoke cleanly.
+            var userHash = PasswordHasher.Hash("StudentPass2026!");
+            var registeredUser = UserAccount.Register("Alex Morgan", "alex.morgan@university.edu", userHash, "Reviewer");
+            await restartedRepo.CreateUserAsync(registeredUser);
+            var session = AuthSession.Create(registeredUser.Id);
+            await restartedRepo.CreateSessionAsync(session);
+
+            var loadedByEmail = await restartedRepo.GetUserByEmailAsync("ALEX.MORGAN@UNIVERSITY.EDU");
+            Assert.NotNull(loadedByEmail);
+            Assert.Equal(registeredUser.Id, loadedByEmail!.Id);
+
+            var loadedByToken = await restartedRepo.GetUserBySessionTokenAsync(session.Token);
+            Assert.NotNull(loadedByToken);
+            Assert.Equal("Alex Morgan", loadedByToken!.FullName);
+
+            await restartedRepo.DeleteSessionAsync(session.Token);
+            Assert.Null(await restartedRepo.GetUserBySessionTokenAsync(session.Token));
         }
     }
 }

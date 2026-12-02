@@ -155,6 +155,26 @@ CREATE TABLE IF NOT EXISTS TaskAttachments (
     FOREIGN KEY (UploadedByMemberId) REFERENCES GroupMembers(Id) ON DELETE SET NULL
 );
 
+-- 9. Registered user accounts for authenticated sessions
+CREATE TABLE IF NOT EXISTS Users (
+    Id             TEXT PRIMARY KEY,
+    FullName       TEXT NOT NULL,
+    Email          TEXT NOT NULL UNIQUE,
+    PasswordHash   TEXT NOT NULL,
+    DefaultRole    TEXT NOT NULL DEFAULT 'Contributor',
+    AvatarInitials TEXT NOT NULL,
+    CreatedAtUtc   TEXT NOT NULL
+);
+
+-- 10. Active cookie-backed login sessions
+CREATE TABLE IF NOT EXISTS UserSessions (
+    Token        TEXT PRIMARY KEY,
+    UserId       TEXT NOT NULL,
+    ExpiresAtUtc TEXT NOT NULL,
+    CreatedAtUtc TEXT NOT NULL,
+    FOREIGN KEY (UserId) REFERENCES Users(Id) ON DELETE CASCADE
+);
+
 -- Query optimization indexes
 CREATE INDEX IF NOT EXISTS IX_GroupMembers_GroupId ON GroupMembers(GroupId);
 CREATE INDEX IF NOT EXISTS IX_GroupTasks_GroupId_Status ON GroupTasks(GroupId, Status);
@@ -163,3 +183,4 @@ CREATE INDEX IF NOT EXISTS IX_ProofSubmissions_TaskId_ReqId ON ProofSubmissions(
 CREATE INDEX IF NOT EXISTS IX_TimelineEvents_TaskId_CreatedAt ON TimelineEvents(TaskId, CreatedAtUtc);
 CREATE INDEX IF NOT EXISTS IX_ProofAnnotations_SubmissionId ON ProofAnnotations(SubmissionId, CreatedAtUtc);
 CREATE INDEX IF NOT EXISTS IX_TaskAttachments_TaskId ON TaskAttachments(TaskId, AttachmentKind, UploadedAtUtc);
+CREATE INDEX IF NOT EXISTS IX_UserSessions_UserId ON UserSessions(UserId, ExpiresAtUtc);

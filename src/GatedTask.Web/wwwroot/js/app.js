@@ -41,6 +41,7 @@
 
   const nowDate = new Date();
   const state = {
+    currentUser: null,
     groups: [],
     selectedGroupId: null,
     selectedActorId: null,
@@ -51,11 +52,25 @@
     activeNav: "workspace",
     calendarYear: nowDate.getUTCFullYear(),
     calendarMonth: nowDate.getUTCMonth(),
-    calendarStatusFilter: ""
+    calendarStatusFilter: "",
+    activityFilter: "all"
   };
 
   const el = {
+    authScreen: document.getElementById("authScreen"),
+    btnAuthThemeToggle: document.getElementById("btnAuthThemeToggle"),
+    tabAuthLogin: document.getElementById("tabAuthLogin"),
+    tabAuthRegister: document.getElementById("tabAuthRegister"),
+    authErrorBanner: document.getElementById("authErrorBanner"),
+    loginForm: document.getElementById("loginForm"),
+    loginEmail: document.getElementById("loginEmail"),
+    loginPassword: document.getElementById("loginPassword"),
+    btnFillDemoLogin: document.getElementById("btnFillDemoLogin"),
+    registerForm: document.getElementById("registerForm"),
     appShell: document.querySelector(".app-shell"),
+    userBadgeAvatar: document.getElementById("userBadgeAvatar"),
+    userBadgeName: document.getElementById("userBadgeName"),
+    btnLogout: document.getElementById("btnLogout"),
     navWorkspace: document.getElementById("navWorkspace"),
     navCalendar: document.getElementById("navCalendar"),
     navSpaces: document.getElementById("navSpaces"),
@@ -74,7 +89,6 @@
     spaceSwitcherMenu: document.getElementById("spaceSwitcherMenu"),
     spaceSearchInput: document.getElementById("spaceSearchInput"),
     spaceSwitcherList: document.getElementById("spaceSwitcherList"),
-    actorSelect: document.getElementById("actorSelect"),
     groupAvatarThumb: document.getElementById("groupAvatarThumb"),
     groupCourseBadge: document.getElementById("groupCourseBadge"),
     groupTitle: document.getElementById("groupTitle"),
@@ -110,6 +124,8 @@
     blockerAlertSummary: document.getElementById("blockerAlertSummary"),
     blockerAlertList: document.getElementById("blockerAlertList"),
     checklistList: document.getElementById("checklistList"),
+    activityCountBadge: document.getElementById("activityCountBadge"),
+    activityFilterBar: document.getElementById("activityFilterBar"),
     timelineList: document.getElementById("timelineList"),
     timelineNoteForm: document.getElementById("timelineNoteForm"),
     timelineNoteInput: document.getElementById("timelineNoteInput"),
@@ -990,7 +1006,7 @@
       el.groupSlug.textContent = "";
       el.groupDescription.classList.add("hidden");
       el.memberList.innerHTML = "";
-      el.actorSelect.innerHTML = `<option value="">System</option>`;
+      state.selectedActorId = null;
       return;
     }
 
@@ -1009,15 +1025,11 @@
     }
 
     const members = group.members || [];
-    if (!members.some((m) => m.id === state.selectedActorId)) {
-      state.selectedActorId = members[0]?.id || null;
-    }
-
-    el.actorSelect.innerHTML = members.length === 0
-      ? `<option value="">System</option>`
-      : members.map((m) =>
-          `<option value="${m.id}" ${m.id === state.selectedActorId ? "selected" : ""}>${escapeHtml(m.fullName)} (${escapeHtml(m.role)})</option>`
-        ).join("");
+    const currentEmail = state.currentUser?.email?.toLowerCase() || "";
+    const matchedMember = currentEmail
+      ? members.find((m) => (m.email || "").toLowerCase() === currentEmail)
+      : null;
+    state.selectedActorId = matchedMember?.id || null;
 
     el.memberList.innerHTML = members.length === 0
       ? `<li class="muted-text">Add a member to submit and verify proofs.</li>`
@@ -1134,10 +1146,29 @@
       .join("");
   }
 
+  const ACTIVITY_FILTER_GROUPS = {
+    proofs: new Set(["ProofSubmitted", "ProofEdited"]),
+    reviews: new Set(["ProofVerified", "ProofRejected", "ProofCommented", "CompletionBlocked", "TaskCompleted"]),
+    requirements: new Set(["RequirementAdded", "RequirementRemoved"]),
+    notes: new Set(["TaskCreated", "TaskUpdated", "StatusChanged"])
+  };
+
   function renderTimeline(task) {
-    const events = task.timelineEvents || [];
-    if (events.length === 0) {
+    const allEvents = task.timelineEvents || [];
+    const allowedSet = ACTIVITY_FILTER_GROUPS[state.activityFilter];
+    const events = allowedSet
+      ? allEvents.filter((ev) => allowedSet.has(ev.eventType))
+      : allEvents;
+
+    el.activityCountBadge.textContent = String(events.length);
+
+    if (allEvents.length === 0) {
       el.timelineList.innerHTML = `<li class="muted-text">No activity recorded yet.</li>`;
+      return;
+    }
+
+    if (events.length === 0) {
+      el.timelineList.innerHTML = `<li class="muted-text">No matching activity in this filter.</li>`;
       return;
     }
 
@@ -1469,8 +1500,8 @@
   // --- Upgraded Attach / Edit Proof Modal (Multi-Source Tabs) ---
 
   function openAttachOrEditProofModal(task, req, existingSub = null) {
-    if (!state.selectedActorId) {
-      showToast("Add or select an active member before submitting proof.", "error");
+    if (!state.currentUser && !state.selectedActorId) {
+      showToast("Please sign in before submitting proof.", "error");
       return;
     }
 
@@ -1692,7 +1723,7 @@
           if (isEdit) {
             if (activeTab === "file") {
               const editFd = new FormData();
-              editFd.append("actorMemberId", state.selectedActorId);
+              if (state.selectedActorId) editFd.append("actorMemberId", state.selectedActorId);
               editFd.append("title", fd.get("title") || "");
               editFd.append("notes", fd.get("notes") || "");
               const fileInput = fd.get("file");
@@ -1712,7 +1743,7 @@
               await apiRequest(`/api/tasks/${task.id}/submissions/${existingSub.id}`, {
                 method: "PUT",
                 body: JSON.stringify({
-                  actorMemberId: state.selectedActorId,
+                  actorMemberId: state.selectedActorId || null,
                   title: fd.get("title") || null,
                   externalUrl: fd.get("externalUrl") || null,
                   codeLanguage: fd.get("codeLanguage") || null,
@@ -1729,7 +1760,7 @@
               return;
             }
             fd.append("requirementId", req.id);
-            fd.append("submittedByMemberId", state.selectedActorId);
+            if (state.selectedActorId) fd.append("submittedByMemberId", state.selectedActorId);
             fd.set("promoteToReview", String(fd.get("promoteToReview") === "on"));
             await apiRequest(`/api/tasks/${task.id}/submissions/file`, { method: "POST", body: fd });
             showToast("File proof attached.", "success");
@@ -1906,12 +1937,96 @@
     return htmlParts.join("");
   }
 
+  /**
+   * Wraps matching annotation excerpts inside .line-code spans without disturbing
+   * Indent Rainbow guides, syntax tokens, or Bracket Pair Colorization spans.
+   */
+  function applyCodeTextHighlights(codeBox, annotations) {
+    if (!codeBox || !Array.isArray(annotations) || annotations.length === 0) return;
+
+    const lineEls = Array.from(codeBox.querySelectorAll(".code-line .line-code, .diff-line:not(.diff-del) .line-code"));
+    if (lineEls.length === 0) return;
+
+    const segments = [];
+    let fullText = "";
+
+    lineEls.forEach((lineEl, lineIdx) => {
+      if (lineIdx > 0) fullText += "\n";
+      const walker = document.createTreeWalker(lineEl, NodeFilter.SHOW_TEXT);
+      let textNode;
+      while ((textNode = walker.nextNode())) {
+        const val = textNode.nodeValue || "";
+        if (!val.length) continue;
+        const start = fullText.length;
+        fullText += val;
+        segments.push({ node: textNode, start, end: fullText.length });
+      }
+    });
+
+    if (!fullText.length || segments.length === 0) return;
+
+    const ranges = [];
+    const overlaps = (start, end) => ranges.some((r) => start < r.end && end > r.start);
+
+    annotations.forEach((ann) => {
+      const needle = (ann.selectedText || "").replace(/\r\n/g, "\n").trim();
+      if (!needle) return;
+
+      let idx = fullText.indexOf(needle);
+      let matchLen = needle.length;
+      if (idx === -1) {
+        idx = fullText.toLowerCase().indexOf(needle.toLowerCase());
+      }
+      if (idx === -1) return;
+
+      while (idx !== -1 && overlaps(idx, idx + matchLen)) {
+        idx = fullText.indexOf(needle, idx + 1);
+      }
+      if (idx !== -1 && !overlaps(idx, idx + matchLen)) {
+        ranges.push({ start: idx, end: idx + matchLen, ann });
+      }
+    });
+
+    if (ranges.length === 0) return;
+
+    const ops = [];
+    ranges.forEach((r) => {
+      segments.forEach((seg) => {
+        if (seg.end <= r.start || seg.start >= r.end) return;
+        const localStart = Math.max(0, r.start - seg.start);
+        const localEnd = Math.min(seg.end - seg.start, r.end - seg.start);
+        if (localEnd > localStart) {
+          ops.push({ node: seg.node, start: localStart, end: localEnd, ann: r.ann });
+        }
+      });
+    });
+
+    // Split from end to start so earlier node offsets stay valid
+    for (let i = ops.length - 1; i >= 0; i--) {
+      const op = ops[i];
+      let target = op.node;
+      if (op.end < target.nodeValue.length) {
+        target.splitText(op.end);
+      }
+      if (op.start > 0) {
+        target = target.splitText(op.start);
+      }
+      const mark = document.createElement("mark");
+      mark.className = `doc-highlight hl-${op.ann.highlightColor || "yellow"}`;
+      mark.dataset.annId = String(op.ann.id || "");
+      if (op.ann.commentBody) mark.title = op.ann.commentBody;
+      target.parentNode.insertBefore(mark, target);
+      mark.appendChild(target);
+    }
+  }
+
   /** Shared controller for VS Code viewer controls (Diff/Full, Wrap Lines, Line Numbers, Prettier Format). */
   function attachCodeViewerBehavior(toolbarRoot, codeBox, options) {
     const {
       originalText,
       previousText = null,
-      langKey = "txt"
+      langKey = "txt",
+      getAnnotations = null
     } = options;
 
     let currentText = originalText ?? "";
@@ -1919,6 +2034,8 @@
     let isDiffMode = typeof previousText === "string" && previousText.length > 0;
     let isWrapped = true;
     let showLineNums = true;
+
+    codeBox.classList.add("doc-selectable-pane");
 
     const applyClasses = () => {
       codeBox.classList.toggle("code-wrap", isWrapped);
@@ -1933,6 +2050,9 @@
         codeBox.innerHTML = renderCodeLinesHtml(currentText);
       }
       wireBracketHover(codeBox);
+      if (typeof getAnnotations === "function") {
+        applyCodeTextHighlights(codeBox, getAnnotations());
+      }
     };
 
     render();
@@ -1988,6 +2108,8 @@
         render();
       });
     }
+
+    return { refreshHighlights: render };
   }
 
   function buildCodeToolbarHtml(langLabel, hasDiff) {
@@ -2029,45 +2151,56 @@
           : formatLabel(data.artifactType || data.kind));
       const sizeChip = data.fileSizeBytes ? `<span>${escapeHtml(formatBytes(data.fileSizeBytes))}</span>` : "";
 
-      const supportsDocHighlighting = data.previewKind === "pdf" || data.previewKind === "docx";
+      const supportsDocHighlighting = ["pdf", "docx", "code", "text", "zip"].includes(data.previewKind);
 
-      const buildHighlightBarHtml = () => `
-        <div class="highlight-toolbar">
-          <div class="highlight-swatches" role="group" aria-label="Highlight colors">
-            <span class="meta-text">Highlight:</span>
-            ${["yellow", "green", "blue", "pink"].map((c) => `
-              <button type="button" class="hl-swatch hl-swatch-${c} ${selectedHighlightColor === c ? "active" : ""}" data-hl-color="${c}" title="Select ${c} highlight"></button>
-            `).join("")}
-            <button type="button" id="btnHighlightSelection" class="btn btn-secondary btn-xs">Highlight Selection</button>
-          </div>
-          ${data.previewKind === "pdf" ? `
+      const getHighlightMetaHint = () => {
+        if (data.previewKind === "pdf") {
+          return `
             <div class="inline-actions">
               <button type="button" id="btnPdfHighlightView" class="btn ${pdfViewMode === "highlight" ? "btn-primary" : "btn-secondary"} btn-xs">Highlight View</button>
               <button type="button" id="btnPdfNativeView" class="btn ${pdfViewMode === "native" ? "btn-primary" : "btn-secondary"} btn-xs">Original PDF</button>
               <a class="btn btn-secondary btn-xs" href="${escapeHtml(data.contentUrl)}" target="_blank" rel="noopener">Open in New Tab</a>
             </div>
-          ` : `<span class="meta-text">${data.docxPreview?.paragraphCount || 0} paragraphs · ${data.docxPreview?.tableCount || 0} tables</span>`}
-        </div>
-        <div id="hlAnchorPopover" class="highlight-anchor-popover hidden">
-          <div class="section-top-row">
-            <span class="meta-text">Excerpt: <strong id="hlExcerptPreview"></strong></span>
-            <button type="button" id="btnCancelHighlight" class="btn-ghost btn-xs">Cancel</button>
+          `;
+        }
+        if (data.previewKind === "docx") {
+          return `<span class="meta-text">${data.docxPreview?.paragraphCount || 0} paragraphs · ${data.docxPreview?.tableCount || 0} tables</span>`;
+        }
+        return `<span class="meta-text">Select text below to highlight</span>`;
+      };
+
+      const buildHighlightBarHtml = () => {
+        const isNativePdf = data.previewKind === "pdf" && pdfViewMode === "native";
+        return `
+          <div class="highlight-toolbar">
+            <div class="highlight-swatches" role="group" aria-label="Highlight colors">
+              <span class="meta-text">Highlight:</span>
+              ${["yellow", "green", "blue", "pink"].map((c) => `
+                <button type="button" class="hl-swatch hl-swatch-${c} ${selectedHighlightColor === c ? "active" : ""}" data-hl-color="${c}" title="Highlight color: ${c}"></button>
+              `).join("")}
+              <button type="button" id="btnHighlightSelection" class="btn btn-secondary btn-xs" ${isNativePdf ? "disabled title=\"Switch to Highlight View to highlight PDF text\"" : ""}>Highlight Selection</button>
+            </div>
+            ${getHighlightMetaHint()}
           </div>
-          <div class="proof-comment-composer">
-            <input id="hlCommentInput" class="text-input" type="text" placeholder="Optional note on this highlight..." />
-            <button type="button" id="btnSaveHighlight" class="btn btn-primary btn-xs">Save Highlight</button>
+          <div id="hlAnchorPopover" class="highlight-anchor-popover hidden">
+            <div class="section-top-row">
+              <span class="meta-text">Highlight <strong id="hlExcerptPreview"></strong></span>
+              <button type="button" id="btnCancelHighlight" class="btn-ghost btn-xs">Dismiss</button>
+            </div>
+            <div class="proof-comment-composer">
+              <input id="hlCommentInput" class="text-input" type="text" placeholder="Optional comment (or press Highlight to save now)..." />
+              <button type="button" id="btnSaveHighlight" class="btn btn-primary btn-xs">Highlight</button>
+            </div>
           </div>
-        </div>
-      `;
+        `;
+      };
 
       let viewerHtml = "";
       let toolbarHtml = "";
 
       if (data.previewKind === "pdf") {
-        toolbarHtml = buildHighlightBarHtml();
         viewerHtml = `<div id="docViewerSurface"></div>`;
       } else if (data.previewKind === "docx") {
-        toolbarHtml = buildHighlightBarHtml();
         viewerHtml = `<div id="docViewerSurface"></div>`;
       } else if (data.previewKind === "zip") {
         const entries = data.zipEntries || [];
@@ -2154,7 +2287,7 @@
         viewerHtml = `<div id="codeViewerContainer" class="code-viewer"></div>`;
       } else if (data.previewKind === "text") {
         toolbarHtml = `<span class="proof-inline-badge">Written Note</span>`;
-        viewerHtml = `<div class="docx-viewer"><p>${escapeHtml(data.contentText || data.textContent || "")}</p></div>`;
+        viewerHtml = `<div id="docViewerSurface"></div>`;
       } else {
         toolbarHtml = `<span class="proof-inline-badge">${escapeHtml(fileExt)}</span>`;
         viewerHtml = `
@@ -2183,7 +2316,10 @@
         <div class="proof-split-layout">
           <!-- Left Column (~62%): Inline Proof Viewer -->
           <div class="proof-viewer-pane">
-            <div class="proof-viewer-toolbar" id="mainViewerToolbar">${toolbarHtml}</div>
+            <div class="proof-viewer-toolbar-stack">
+              ${toolbarHtml ? `<div class="proof-viewer-toolbar" id="mainViewerToolbar">${toolbarHtml}</div>` : ""}
+              ${supportsDocHighlighting ? buildHighlightBarHtml() : ""}
+            </div>
             ${viewerHtml}
           </div>
 
@@ -2242,21 +2378,54 @@
       const commentsFeed = el.modalBody.querySelector("#proofCommentsFeed");
       const commentsCountBadge = el.modalBody.querySelector("#commentsCountBadge");
       const docSurface = el.modalBody.querySelector("#docViewerSurface");
+      const viewerPane = el.modalBody.querySelector(".proof-viewer-pane");
+      let mainCodeController = null;
+      let zipCodeController = null;
+      let currentZipEntry = null;
 
       const renderDocSurface = () => {
+        if (data.previewKind === "code" && mainCodeController) {
+          mainCodeController.refreshHighlights();
+          return;
+        }
+        if (data.previewKind === "zip" && currentZipEntry) {
+          const zipPreviewEl = el.modalBody.querySelector("#zipEntryPreview");
+          if (currentZipEntry.previewKind === "code" && zipCodeController) {
+            zipCodeController.refreshHighlights();
+          } else if (zipPreviewEl && currentZipEntry.previewKind === "docx") {
+            const pane = zipPreviewEl.querySelector(".docx-viewer");
+            if (pane) pane.innerHTML = renderDocxBlocksHtml(currentZipEntry.docxPreview, annotations);
+          } else if (zipPreviewEl && currentZipEntry.previewKind === "pdf" && currentZipEntry.pdfPreview?.pages?.length) {
+            const pane = zipPreviewEl.querySelector(".pdf-pages-viewer");
+            if (pane) pane.innerHTML = renderPdfPagesHtml(currentZipEntry.pdfPreview, annotations);
+          }
+          return;
+        }
         if (!docSurface) return;
         if (data.previewKind === "pdf") {
           if (pdfViewMode === "highlight") {
             docSurface.innerHTML = `<div class="pdf-pages-viewer doc-selectable-pane">${renderPdfPagesHtml(data.pdfPreview, annotations)}</div>`;
           } else {
+            const canSwitchHl = Boolean(data.pdfPreview?.pages?.length);
             docSurface.innerHTML = `
+              <div class="highlight-mode-banner">
+                <span>${canSwitchHl
+                  ? "Original PDF view cannot capture text selections inside browser frames."
+                  : "No selectable text could be extracted from this PDF."}</span>
+                ${canSwitchHl ? `<button type="button" id="btnSwitchToHlFromBanner" class="btn btn-primary btn-xs">Switch to Highlight View</button>` : ""}
+              </div>
               <object class="pdf-viewer" data="${escapeHtml(data.contentUrl)}" type="application/pdf" aria-label="${escapeHtml(titleText)}">
                 <iframe class="pdf-viewer" src="${escapeHtml(data.contentUrl)}" title="${escapeHtml(titleText)}"></iframe>
               </object>
             `;
+            docSurface.querySelector("#btnSwitchToHlFromBanner")?.addEventListener("click", () => {
+              el.modalBody.querySelector("#btnPdfHighlightView")?.click();
+            });
           }
         } else if (data.previewKind === "docx") {
           docSurface.innerHTML = `<div class="docx-viewer doc-selectable-pane">${renderDocxBlocksHtml(data.docxPreview, annotations)}</div>`;
+        } else if (data.previewKind === "text") {
+          docSurface.innerHTML = `<div class="docx-viewer doc-selectable-pane"><p data-block-idx="0">${applyTextHighlights(data.contentText || data.textContent || "", annotations, 0)}</p></div>`;
         }
       };
 
@@ -2264,7 +2433,7 @@
         commentsCountBadge.textContent = String(annotations.length);
         if (annotations.length === 0) {
           commentsFeed.innerHTML = supportsDocHighlighting
-            ? `<p class="muted-text">Select text on the left to highlight &amp; comment, or post a note above.</p>`
+            ? `<p class="muted-text">Drag across any text or code on the left to highlight &amp; comment, or type a note above.</p>`
             : `<p class="muted-text">No comments yet.</p>`;
           return;
         }
@@ -2279,6 +2448,18 @@
             ${ann.commentBody ? `<p class="proof-comment-body">${escapeHtml(ann.commentBody)}</p>` : ""}
           </div>
         `).join("");
+
+        commentsFeed.querySelectorAll("[data-feed-ann-id]").forEach((card) => {
+          card.addEventListener("click", (ev) => {
+            if (ev.target.closest("[data-del-ann]")) return;
+            const annId = card.dataset.feedAnnId;
+            const targetMark = viewerPane?.querySelector(`.doc-highlight[data-ann-id="${annId}"]`);
+            if (!targetMark) return;
+            targetMark.scrollIntoView({ behavior: "smooth", block: "center" });
+            targetMark.classList.add("hl-pulse");
+            setTimeout(() => targetMark.classList.remove("hl-pulse"), 1400);
+          });
+        });
 
         commentsFeed.querySelectorAll("[data-del-ann]").forEach((btn) => {
           btn.addEventListener("click", async () => {
@@ -2297,13 +2478,20 @@
       renderDocSurface();
       renderCommentsFeed();
 
+      // Clicking a highlight inside the viewer scrolls to its comment card
+      viewerPane?.addEventListener("click", (ev) => {
+        const mark = ev.target.closest(".doc-highlight[data-ann-id]");
+        if (!mark) return;
+        const card = commentsFeed.querySelector(`[data-feed-ann-id="${mark.dataset.annId}"]`);
+        if (!card) return;
+        card.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        card.classList.add("pulse");
+        setTimeout(() => card.classList.remove("pulse"), 1400);
+      });
+
       // Wire quick comment form
       el.modalBody.querySelector("#quickCommentForm").addEventListener("submit", async (e) => {
         e.preventDefault();
-        if (!state.selectedActorId) {
-          showToast("Select an 'Acting as' member first.", "error");
-          return;
-        }
         const input = el.modalBody.querySelector("#quickCommentInput");
         const bodyText = input.value.trim();
         if (!bodyText) return;
@@ -2311,7 +2499,7 @@
           const created = await apiRequest(`/api/proofs/${submission.id}/annotations`, {
             method: "POST",
             body: JSON.stringify({
-              authorMemberId: state.selectedActorId,
+              authorMemberId: state.selectedActorId || null,
               annotationKind: "comment",
               commentBody: bodyText
             })
@@ -2325,18 +2513,77 @@
         }
       });
 
-      // Wire PDF & DOCX Highlighting Controls
+      // Wire Document, PDF, Note & Code Highlighting Controls (auto-opens quick highlight bar on selection)
       if (supportsDocHighlighting) {
         let pendingSelection = null;
         const popover = el.modalBody.querySelector("#hlAnchorPopover");
         const excerptPreview = el.modalBody.querySelector("#hlExcerptPreview");
         const hlCommentInput = el.modalBody.querySelector("#hlCommentInput");
+        const btnHighlightSelection = el.modalBody.querySelector("#btnHighlightSelection");
+
+        const captureSelection = (focusInput = false) => {
+          if (data.previewKind === "pdf" && pdfViewMode === "native") {
+            return null;
+          }
+          const sel = window.getSelection();
+          const selectedText = sel ? sel.toString().replace(/\r\n/g, "\n").trim() : "";
+          const anchorNode = sel?.anchorNode;
+          const pane = anchorNode
+            ? (anchorNode.nodeType === Node.ELEMENT_NODE ? anchorNode : anchorNode.parentElement)?.closest(".doc-selectable-pane")
+            : null;
+          if (!selectedText || !pane || !viewerPane?.contains(pane)) {
+            return null;
+          }
+
+          const hostBlock = (anchorNode.nodeType === Node.ELEMENT_NODE ? anchorNode : anchorNode.parentElement)?.closest("[data-block-idx]");
+          const blockIdx = hostBlock ? Number(hostBlock.dataset.blockIdx) : null;
+          pendingSelection = { selectedText, blockIdx };
+          excerptPreview.textContent = selectedText.length > 70 ? `“${selectedText.slice(0, 70)}...”` : `“${selectedText}”`;
+          popover.classList.remove("hidden");
+          if (focusInput) {
+            hlCommentInput.focus();
+          }
+          return pendingSelection;
+        };
+
+        const submitPendingHighlight = async () => {
+          if (!pendingSelection && !captureSelection(false)) {
+            showToast("Drag across text or code on the left first.", "info");
+            return;
+          }
+          try {
+            const created = await apiRequest(`/api/proofs/${submission.id}/annotations`, {
+              method: "POST",
+              body: JSON.stringify({
+                authorMemberId: state.selectedActorId || null,
+                annotationKind: "highlight",
+                highlightColor: selectedHighlightColor,
+                selectedText: pendingSelection.selectedText,
+                pageOrBlockIndex: pendingSelection.blockIdx,
+                commentBody: hlCommentInput.value.trim() || null
+              })
+            });
+            pendingSelection = null;
+            hlCommentInput.value = "";
+            popover.classList.add("hidden");
+            window.getSelection()?.removeAllRanges();
+            annotations.unshift(created);
+            renderDocSurface();
+            renderCommentsFeed(created.id);
+            await loadTaskDetailSilently(task.id);
+          } catch (err) {
+            showToast(err.message, "error");
+          }
+        };
 
         el.modalBody.querySelectorAll("[data-hl-color]").forEach((swatch) => {
           swatch.addEventListener("click", () => {
             el.modalBody.querySelectorAll("[data-hl-color]").forEach((s) => s.classList.remove("active"));
             swatch.classList.add("active");
             selectedHighlightColor = swatch.dataset.hlColor;
+            if (!pendingSelection) {
+              captureSelection(false);
+            }
           });
         });
 
@@ -2347,68 +2594,59 @@
             pdfViewMode = "highlight";
             btnPdfHl.className = "btn btn-primary btn-xs";
             btnPdfNative.className = "btn btn-secondary btn-xs";
+            if (btnHighlightSelection) {
+              btnHighlightSelection.disabled = false;
+              btnHighlightSelection.removeAttribute("title");
+            }
             renderDocSurface();
           });
           btnPdfNative.addEventListener("click", () => {
             pdfViewMode = "native";
             btnPdfNative.className = "btn btn-primary btn-xs";
             btnPdfHl.className = "btn btn-secondary btn-xs";
+            if (btnHighlightSelection) {
+              btnHighlightSelection.disabled = true;
+              btnHighlightSelection.title = "Switch to Highlight View to highlight PDF text";
+            }
+            pendingSelection = null;
+            popover.classList.add("hidden");
             renderDocSurface();
           });
         }
 
-        el.modalBody.querySelector("#btnHighlightSelection").addEventListener("click", () => {
-          const sel = window.getSelection();
-          const selectedText = sel ? sel.toString().trim() : "";
-          const pane = docSurface?.querySelector(".doc-selectable-pane");
-          if (!selectedText || !pane || !sel.anchorNode || !pane.contains(sel.anchorNode)) {
-            showToast("Select text inside the document viewer first.", "info");
+        // Automatically surface the quick highlight bar as soon as text/code is selected
+        viewerPane?.addEventListener("mouseup", () => {
+          setTimeout(() => {
+            if (!el.modalBody.isConnected) return;
+            captureSelection(false);
+          }, 10);
+        });
+
+        btnHighlightSelection?.addEventListener("click", () => {
+          if (data.previewKind === "pdf" && pdfViewMode === "native") {
+            showToast("Switch to Highlight View to highlight PDF text.", "info");
             return;
           }
-
-          const hostBlock = sel.anchorNode.parentElement?.closest("[data-block-idx]");
-          const blockIdx = hostBlock ? Number(hostBlock.dataset.blockIdx) : null;
-          pendingSelection = { selectedText, blockIdx };
-          excerptPreview.textContent = selectedText.length > 70 ? `${selectedText.slice(0, 70)}...` : selectedText;
-          hlCommentInput.value = "";
-          popover.classList.remove("hidden");
-          hlCommentInput.focus();
+          if (!captureSelection(true)) {
+            showToast("Select text or code inside the left viewer first.", "info");
+          }
         });
 
         el.modalBody.querySelector("#btnCancelHighlight").addEventListener("click", () => {
           pendingSelection = null;
+          hlCommentInput.value = "";
           popover.classList.add("hidden");
+          window.getSelection()?.removeAllRanges();
         });
 
-        el.modalBody.querySelector("#btnSaveHighlight").addEventListener("click", async () => {
-          if (!pendingSelection) return;
-          if (!state.selectedActorId) {
-            showToast("Select an 'Acting as' member first.", "error");
-            return;
-          }
-          try {
-            const created = await apiRequest(`/api/proofs/${submission.id}/annotations`, {
-              method: "POST",
-              body: JSON.stringify({
-                authorMemberId: state.selectedActorId,
-                annotationKind: "highlight",
-                highlightColor: selectedHighlightColor,
-                selectedText: pendingSelection.selectedText,
-                pageOrBlockIndex: pendingSelection.blockIdx,
-                commentBody: hlCommentInput.value.trim() || null
-              })
-            });
-            pendingSelection = null;
-            popover.classList.add("hidden");
-            window.getSelection()?.removeAllRanges();
-            annotations.unshift(created);
-            renderDocSurface();
-            renderCommentsFeed(created.id);
-            await loadTaskDetailSilently(task.id);
-          } catch (err) {
-            showToast(err.message, "error");
+        hlCommentInput.addEventListener("keydown", (e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            submitPendingHighlight();
           }
         });
+
+        el.modalBody.querySelector("#btnSaveHighlight").addEventListener("click", submitPendingHighlight);
       }
 
       // Wire Directory / ZIP archive entry browser (reads entries on demand without unzipping on disk)
@@ -2443,9 +2681,12 @@
         });
 
         const loadZipEntry = async (entryPath) => {
+          currentZipEntry = null;
+          zipCodeController = null;
           zipPreview.innerHTML = `<div class="docx-viewer"><p class="muted-text">Loading ${escapeHtml(entryPath)}...</p></div>`;
           try {
             const entry = await apiRequest(`/api/proofs/${submission.id}/zip-entry?path=${encodeURIComponent(entryPath)}`);
+            currentZipEntry = entry;
             const breadcrumbHtml = `
               <div class="zip-entry-breadcrumb">
                 <strong>${escapeHtml(entry.fullPath)}</strong>
@@ -2460,18 +2701,22 @@
                 <div class="proof-viewer-toolbar" id="zipCodeToolbar">${buildCodeToolbarHtml(langBadge, false)}</div>
                 <div id="zipCodeViewer" class="code-viewer"></div>
               `;
-              attachCodeViewerBehavior(
+              zipCodeController = attachCodeViewerBehavior(
                 zipPreview.querySelector("#zipCodeToolbar"),
                 zipPreview.querySelector("#zipCodeViewer"),
-                { originalText: entry.contentText, langKey: entry.language || "txt" }
+                {
+                  originalText: entry.contentText,
+                  langKey: entry.language || "txt",
+                  getAnnotations: () => annotations
+                }
               );
             } else if (entry.previewKind === "docx") {
-              zipPreview.innerHTML = `${breadcrumbHtml}<div class="docx-viewer">${renderDocxBlocksHtml(entry.docxPreview)}</div>`;
+              zipPreview.innerHTML = `${breadcrumbHtml}<div class="docx-viewer doc-selectable-pane">${renderDocxBlocksHtml(entry.docxPreview, annotations)}</div>`;
             } else if (entry.previewKind === "image") {
               zipPreview.innerHTML = `${breadcrumbHtml}<div class="image-viewer-frame"><img class="img-fit" src="${escapeHtml(entry.contentUrl)}" alt="${escapeHtml(entry.name)}" /></div>`;
             } else if (entry.previewKind === "pdf") {
               zipPreview.innerHTML = entry.pdfPreview && entry.pdfPreview.pages?.length
-                ? `${breadcrumbHtml}<div class="pdf-pages-viewer">${renderPdfPagesHtml(entry.pdfPreview, [])}</div>`
+                ? `${breadcrumbHtml}<div class="pdf-pages-viewer doc-selectable-pane">${renderPdfPagesHtml(entry.pdfPreview, annotations)}</div>`
                 : `${breadcrumbHtml}<object class="pdf-viewer" data="${escapeHtml(entry.contentUrl)}" type="application/pdf"><iframe class="pdf-viewer" src="${escapeHtml(entry.contentUrl)}" title="${escapeHtml(entry.name)}"></iframe></object>`;
             } else {
               zipPreview.innerHTML = `${breadcrumbHtml}<div class="docx-viewer"><p class="muted-text">Binary file inside archive (${escapeHtml(formatBytes(entry.uncompressedBytes))}).</p></div>`;
@@ -2507,29 +2752,26 @@
         });
       }
 
-      // Wire VS Code viewer + Prettier formatter + Indent Rainbow + Bracket Pair Colorization
+      // Wire VS Code viewer + Prettier formatter + Indent Rainbow + Bracket Pair Colorization + Code Highlights
       const codeBox = el.modalBody.querySelector("#codeViewerContainer");
       const mainToolbar = el.modalBody.querySelector("#mainViewerToolbar");
       if (codeBox && mainToolbar) {
-        attachCodeViewerBehavior(mainToolbar, codeBox, {
+        mainCodeController = attachCodeViewerBehavior(mainToolbar, codeBox, {
           originalText: data.contentText,
           previousText: data.previousContentText,
-          langKey: data.codeLanguage || "txt"
+          langKey: data.codeLanguage || "txt",
+          getAnnotations: () => annotations
         });
       }
 
       el.modalBody.querySelector("#btnCloseInspect").addEventListener("click", closeModal);
 
       el.modalBody.querySelector("#btnInspectApprove").addEventListener("click", async () => {
-        if (!state.selectedActorId) {
-          showToast("Select an 'Acting as' reviewer first.", "error");
-          return;
-        }
         const notes = el.modalBody.querySelector("#inspectReviewNote").value.trim() || "Approved & verified.";
         try {
           await apiRequest(`/api/tasks/${task.id}/submissions/${submission.id}/verify`, {
             method: "POST",
-            body: JSON.stringify({ reviewerMemberId: state.selectedActorId, notes })
+            body: JSON.stringify({ reviewerMemberId: state.selectedActorId || null, notes })
           });
           showToast("Proof approved & verified.", "success");
           closeModal();
@@ -2540,10 +2782,6 @@
       });
 
       el.modalBody.querySelector("#btnInspectReject").addEventListener("click", async () => {
-        if (!state.selectedActorId) {
-          showToast("Select an 'Acting as' reviewer first.", "error");
-          return;
-        }
         const notes = el.modalBody.querySelector("#inspectReviewNote").value.trim();
         if (!notes) {
           showToast("Please enter a brief revision note before requesting changes.", "error");
@@ -2552,7 +2790,7 @@
         try {
           await apiRequest(`/api/tasks/${task.id}/submissions/${submission.id}/reject`, {
             method: "POST",
-            body: JSON.stringify({ reviewerMemberId: state.selectedActorId, notes })
+            body: JSON.stringify({ reviewerMemberId: state.selectedActorId || null, notes })
           });
           showToast("Changes requested.", "info");
           closeModal();
@@ -3209,6 +3447,13 @@
     });
   }
 
+  const FILE_EXTENSION_GROUPS = [
+    { key: "docs", label: "Documents & Notes", exts: [".pdf", ".docx", ".txt", ".md"] },
+    { key: "code", label: "Code & Config", exts: [".cs", ".js", ".ts", ".jsx", ".tsx", ".html", ".css", ".py", ".java", ".cpp", ".c", ".h", ".sql", ".json", ".xml", ".yaml", ".yml", ".sh", ".ps1"] },
+    { key: "archives", label: "Archives", exts: [".zip"] },
+    { key: "images", label: "Images", exts: [".png", ".jpg", ".jpeg", ".webp", ".gif"] }
+  ];
+
   function openAddRequirementModal(task) {
     openModal(`Add checklist requirement to #${task.taskNumber}`, `
       <form id="reqForm" class="form-stack">
@@ -3243,10 +3488,37 @@
       function renderDynamicFields() {
         const kind = kindSelect.value;
         if (kind === "File") {
+          const allExts = FILE_EXTENSION_GROUPS.flatMap((g) => g.exts);
+          const groupsHtml = FILE_EXTENSION_GROUPS.map((group) => `
+            <div>
+              <span class="ext-group-label">${escapeHtml(group.label)}</span>
+              <div class="ext-chip-grid">
+                ${group.exts.map((ext) => `
+                  <label class="ext-chip selected" data-ext-chip="${escapeHtml(ext)}">
+                    <input type="checkbox" value="${escapeHtml(ext)}" checked />
+                    <span>${escapeHtml(ext)}</span>
+                  </label>
+                `).join("")}
+              </div>
+            </div>
+          `).join("");
+
           dynamicBox.innerHTML = `
-            <label class="field-label">Allowed file extensions (CSV, optional)
-              <input name="allowedExtensionsCsv" class="text-input" value=".pdf,.docx,.zip,.png,.jpg,.jpeg,.webp,.gif,.txt,.md,.cs,.js,.ts,.jsx,.tsx,.html,.css,.py,.java,.cpp,.c,.h,.sql,.json,.xml,.yaml,.yml,.sh,.ps1" />
-            </label>
+            <div class="field-label">Allowed file extensions (select multiple)
+              <input type="hidden" name="allowedExtensionsCsv" id="allowedExtensionsCsvInput" value="${escapeHtml(allExts.join(","))}" />
+              <div class="ext-picker-box">
+                <div class="ext-preset-row">
+                  <button type="button" class="btn btn-secondary btn-xs" data-ext-preset="all">All</button>
+                  <button type="button" class="btn btn-secondary btn-xs" data-ext-preset="docs">Docs Only</button>
+                  <button type="button" class="btn btn-secondary btn-xs" data-ext-preset="code">Code Only</button>
+                  <button type="button" class="btn btn-secondary btn-xs" data-ext-preset="docs_zip">Docs + ZIP</button>
+                  <button type="button" class="btn btn-secondary btn-xs" data-ext-preset="images">Images</button>
+                  <button type="button" class="btn btn-secondary btn-xs" data-ext-preset="clear">Clear (Any)</button>
+                </div>
+                <div class="ext-groups">${groupsHtml}</div>
+                <div id="extSummaryLine" class="ext-summary-line">Selected (${allExts.length}): All supported formats</div>
+              </div>
+            </div>
             <label class="field-label">Max file size (MB)
               <input name="maxFileSizeMb" type="number" min="1" max="25" class="text-input" value="10" />
             </label>
@@ -3255,6 +3527,62 @@
               Require reviewer verification after submission
             </label>
           `;
+
+          const hiddenInput = dynamicBox.querySelector("#allowedExtensionsCsvInput");
+          const summaryLine = dynamicBox.querySelector("#extSummaryLine");
+          const chips = Array.from(dynamicBox.querySelectorAll("[data-ext-chip]"));
+
+          const syncExtensions = () => {
+            const selected = [];
+            chips.forEach((chip) => {
+              const cb = chip.querySelector("input[type='checkbox']");
+              const isChecked = Boolean(cb && cb.checked);
+              chip.classList.toggle("selected", isChecked);
+              if (isChecked) selected.push(cb.value);
+            });
+            hiddenInput.value = selected.join(",");
+            if (selected.length === 0) {
+              summaryLine.textContent = "Any supported file extension (no restriction)";
+            } else if (selected.length === allExts.length) {
+              summaryLine.textContent = `Selected (${selected.length}): All supported formats`;
+            } else {
+              const preview = selected.slice(0, 8).join(", ");
+              summaryLine.textContent = selected.length > 8
+                ? `Selected (${selected.length}): ${preview}, +${selected.length - 8} more`
+                : `Selected (${selected.length}): ${preview}`;
+            }
+          };
+
+          chips.forEach((chip) => {
+            chip.querySelector("input")?.addEventListener("change", syncExtensions);
+          });
+
+          const applyPreset = (presetKey) => {
+            let targetSet = new Set();
+            if (presetKey === "all") {
+              targetSet = new Set(allExts);
+            } else if (presetKey === "docs") {
+              targetSet = new Set(FILE_EXTENSION_GROUPS.find((g) => g.key === "docs").exts);
+            } else if (presetKey === "code") {
+              targetSet = new Set(FILE_EXTENSION_GROUPS.find((g) => g.key === "code").exts);
+            } else if (presetKey === "docs_zip") {
+              targetSet = new Set([
+                ...FILE_EXTENSION_GROUPS.find((g) => g.key === "docs").exts,
+                ...FILE_EXTENSION_GROUPS.find((g) => g.key === "archives").exts
+              ]);
+            } else if (presetKey === "images") {
+              targetSet = new Set(FILE_EXTENSION_GROUPS.find((g) => g.key === "images").exts);
+            }
+            chips.forEach((chip) => {
+              const cb = chip.querySelector("input[type='checkbox']");
+              if (cb) cb.checked = targetSet.has(cb.value);
+            });
+            syncExtensions();
+          };
+
+          dynamicBox.querySelectorAll("[data-ext-preset]").forEach((btn) => {
+            btn.addEventListener("click", () => applyPreset(btn.dataset.extPreset));
+          });
         } else if (kind === "Link") {
           dynamicBox.innerHTML = `
             <label class="field-label">Required host or prefix (optional)
@@ -3456,14 +3784,120 @@
     }
   });
 
+  // --- Auth Flow (Login / Register / Logout) & Bootstrap ---
+
+  function setAuthMode(mode) {
+    const isRegister = mode === "register";
+    el.tabAuthLogin.classList.toggle("active", !isRegister);
+    el.tabAuthLogin.setAttribute("aria-selected", String(!isRegister));
+    el.tabAuthRegister.classList.toggle("active", isRegister);
+    el.tabAuthRegister.setAttribute("aria-selected", String(isRegister));
+    el.loginForm.classList.toggle("hidden", isRegister);
+    el.registerForm.classList.toggle("hidden", !isRegister);
+    el.authErrorBanner.classList.add("hidden");
+  }
+
+  function showAuthScreen(mode = "login") {
+    state.currentUser = null;
+    state.selectedActorId = null;
+    el.appShell.classList.add("hidden");
+    el.authScreen.classList.remove("hidden");
+    setAuthMode(mode);
+  }
+
+  async function enterWorkspace(user) {
+    state.currentUser = user;
+    el.userBadgeAvatar.textContent = user.avatarInitials || "GT";
+    el.userBadgeName.textContent = user.fullName || user.email;
+    el.authScreen.classList.add("hidden");
+    el.appShell.classList.remove("hidden");
+    await loadGroups();
+  }
+
+  async function bootstrapWorkspace() {
+    try {
+      const user = await apiRequest("/api/auth/me");
+      await enterWorkspace(user);
+    } catch {
+      showAuthScreen("login");
+    }
+  }
+
+  [el.tabAuthLogin, el.tabAuthRegister].forEach((btn) => {
+    btn.addEventListener("click", () => setAuthMode(btn.dataset.authTab));
+  });
+
+  el.btnAuthThemeToggle.addEventListener("click", () => {
+    const current = document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
+    applyTheme(current === "dark" ? "light" : "dark");
+  });
+
+  el.btnFillDemoLogin.addEventListener("click", () => {
+    el.loginEmail.value = "maya.lin@university.edu";
+    el.loginPassword.value = "Password123!";
+  });
+
+  el.loginForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    el.authErrorBanner.classList.add("hidden");
+    const fd = new FormData(e.target);
+    try {
+      const user = await apiRequest("/api/auth/login", {
+        method: "POST",
+        body: JSON.stringify({ email: fd.get("email"), password: fd.get("password") })
+      });
+      el.loginForm.reset();
+      await enterWorkspace(user);
+    } catch (err) {
+      el.authErrorBanner.textContent = err.message;
+      el.authErrorBanner.classList.remove("hidden");
+    }
+  });
+
+  el.registerForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    el.authErrorBanner.classList.add("hidden");
+    const fd = new FormData(e.target);
+    try {
+      const user = await apiRequest("/api/auth/register", {
+        method: "POST",
+        body: JSON.stringify({
+          fullName: fd.get("fullName"),
+          email: fd.get("email"),
+          password: fd.get("password"),
+          role: fd.get("role")
+        })
+      });
+      el.registerForm.reset();
+      await enterWorkspace(user);
+    } catch (err) {
+      el.authErrorBanner.textContent = err.message;
+      el.authErrorBanner.classList.remove("hidden");
+    }
+  });
+
+  el.btnLogout.addEventListener("click", async () => {
+    try {
+      await apiRequest("/api/auth/logout", { method: "POST" });
+    } catch {
+      // Clear local session state even if server already expired cookie.
+    }
+    showAuthScreen("login");
+  });
+
   document.addEventListener("click", (e) => {
     if (!el.spaceSwitcher.contains(e.target)) {
       closeSpaceSwitcher();
     }
   });
 
-  el.actorSelect.addEventListener("change", (e) => {
-    state.selectedActorId = e.target.value || null;
+  el.activityFilterBar.querySelectorAll("[data-activity-filter]").forEach((tab) => {
+    tab.addEventListener("click", () => {
+      el.activityFilterBar.querySelectorAll("[data-activity-filter]").forEach((t) => t.classList.remove("active"));
+      tab.classList.add("active");
+      state.activityFilter = tab.dataset.activityFilter || "all";
+      if (state.selectedTask) renderTimeline(state.selectedTask);
+    });
   });
 
   el.statusFilterBar.querySelectorAll(".filter-tab").forEach((tab) => {
@@ -3566,5 +4000,5 @@
   });
 
   initTheme();
-  loadGroups().catch((err) => showToast(`Failed to load workspace: ${err.message}`, "error"));
+  bootstrapWorkspace();
 })();

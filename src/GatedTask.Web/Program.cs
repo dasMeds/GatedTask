@@ -83,6 +83,24 @@ app.Use(async (context, next) =>
 app.UseDefaultFiles();
 app.UseStaticFiles();
 
+const string SessionCookieName = "gatedtask_session";
+
+// Attach authenticated UserAccount (when session cookie is valid) for automatic actor attribution.
+app.Use(async (context, next) =>
+{
+    if (context.Request.Cookies.TryGetValue(SessionCookieName, out var token) && !string.IsNullOrWhiteSpace(token))
+    {
+        var repo = context.RequestServices.GetRequiredService<IGatedTaskRepository>();
+        var user = await repo.GetUserBySessionTokenAsync(token, context.RequestAborted);
+        if (user is not null)
+        {
+            context.Items["CurrentUser"] = user;
+        }
+    }
+
+    await next();
+});
+
 var api = app.MapGroup("/api");
 
 // Health endpoint for diagnostics and startup checks.
@@ -92,6 +110,69 @@ api.MapGet("/health", () => Results.Ok(new
     databaseProvider = dbProvider,
     timestampUtc = DateTime.UtcNow
 }));
+
+// --- Authentication & Registration ---
+
+api.MapGet("/auth/me", (HttpContext httpContext) =>
+{
+    if (httpContext.Items["CurrentUser"] is not UserAccount currentUser)
+    {
+        return Results.Json(new ApiErrorResponse("UNAUTHORIZED", "Authentication required."), statusCode: StatusCodes.Status401Unauthorized);
+    }
+
+    return Results.Ok(MapUserDto(currentUser));
+});
+
+api.MapPost("/auth/register", async (
+    RegisterRequest req,
+    HttpResponse response,
+    IGatedTaskRepository repo,
+    CancellationToken ct) =>
+{
+    var passwordHash = PasswordHasher.Hash(req.Password);
+    var user = UserAccount.Register(req.FullName, req.Email, passwordHash, req.Role ?? "Contributor");
+    await repo.CreateUserAsync(user, ct);
+
+    var session = AuthSession.Create(user.Id);
+    await repo.CreateSessionAsync(session, ct);
+    SetSessionCookie(response, session);
+
+    return Results.Created($"/api/auth/me", MapUserDto(user));
+});
+
+api.MapPost("/auth/login", async (
+    LoginRequest req,
+    HttpResponse response,
+    IGatedTaskRepository repo,
+    CancellationToken ct) =>
+{
+    var user = await repo.GetUserByEmailAsync(req.Email, ct);
+    if (user is null || !PasswordHasher.Verify(req.Password ?? string.Empty, user.PasswordHash))
+    {
+        return Results.Json(new ApiErrorResponse("INVALID_CREDENTIALS", "Invalid email or password."), statusCode: StatusCodes.Status401Unauthorized);
+    }
+
+    var session = AuthSession.Create(user.Id);
+    await repo.CreateSessionAsync(session, ct);
+    SetSessionCookie(response, session);
+
+    return Results.Ok(MapUserDto(user));
+});
+
+api.MapPost("/auth/logout", async (
+    HttpRequest request,
+    HttpResponse response,
+    IGatedTaskRepository repo,
+    CancellationToken ct) =>
+{
+    if (request.Cookies.TryGetValue(SessionCookieName, out var token) && !string.IsNullOrWhiteSpace(token))
+    {
+        await repo.DeleteSessionAsync(token, ct);
+    }
+
+    response.Cookies.Delete(SessionCookieName, new CookieOptions { Path = "/" });
+    return Results.NoContent();
+});
 
 // --- Project Groups & Members CRUD ---
 
@@ -110,7 +191,7 @@ api.MapGet("/groups/{groupId:guid}", async (Guid groupId, IGatedTaskRepository r
     return Results.Ok(MapGroupDto(group, taskCounts.GetValueOrDefault(group.Id)));
 });
 
-api.MapPost("/groups", async (CreateGroupRequest req, IGatedTaskRepository repo, CancellationToken ct) =>
+api.MapPost("/groups", async (HttpContext httpContext, CreateGroupRequest req, IGatedTaskRepository repo, CancellationToken ct) =>
 {
     var group = ProjectGroup.Create(req.Name, req.CourseCode, req.Description ?? string.Empty, req.RepositorySlug);
     await repo.CreateGroupAsync(group, ct);
@@ -118,6 +199,12 @@ api.MapPost("/groups", async (CreateGroupRequest req, IGatedTaskRepository repo,
     if (!string.IsNullOrWhiteSpace(req.InitialLeadName) && !string.IsNullOrWhiteSpace(req.InitialLeadEmail))
     {
         var lead = GroupMember.Create(group.Id, req.InitialLeadName, req.InitialLeadEmail, "Lead");
+        await repo.AddMemberAsync(lead, ct);
+        group.AttachMember(lead);
+    }
+    else if (httpContext.Items["CurrentUser"] is UserAccount currentUser)
+    {
+        var lead = GroupMember.Create(group.Id, currentUser.FullName, currentUser.Email, "Lead");
         await repo.AddMemberAsync(lead, ct);
         group.AttachMember(lead);
     }
@@ -223,6 +310,7 @@ api.MapGet("/groups/{groupId:guid}/tasks", async (
 });
 
 api.MapPost("/groups/{groupId:guid}/tasks", async (
+    HttpContext httpContext,
     Guid groupId,
     CreateTaskRequest req,
     IGatedTaskRepository repo,
@@ -244,7 +332,7 @@ api.MapPost("/groups/{groupId:guid}/tasks", async (
         }
     }
 
-    var actor = ResolveActor(group, req.ActorMemberId);
+    var actor = await ResolveSessionActorAsync(httpContext, group, repo, req.ActorMemberId, ct);
     var initialEvent = TimelineEvent.Record(
         groupId,
         task.Id,
@@ -274,6 +362,7 @@ api.MapGet("/tasks/{taskId:guid}", async (
 });
 
 api.MapMethods("/tasks/{taskId:guid}", ["PUT", "PATCH"], async (
+    HttpContext httpContext,
     Guid taskId,
     UpdateTaskRequest req,
     IGatedTaskRepository repo,
@@ -285,7 +374,7 @@ api.MapMethods("/tasks/{taskId:guid}", ["PUT", "PATCH"], async (
     var group = await repo.GetGroupByIdAsync(task.GroupId, ct)!;
 
     task.UpdateDetails(req.Title, req.Description ?? string.Empty, req.Priority ?? task.Priority, req.AssignedMemberId, req.DueDateUtc);
-    var actor = group is not null ? ResolveActor(group, req.ActorMemberId) : null;
+    var actor = group is not null ? await ResolveSessionActorAsync(httpContext, group, repo, req.ActorMemberId, ct) : null;
     var auditEvent = TimelineEvent.Record(
         task.GroupId,
         task.Id,
@@ -333,6 +422,7 @@ api.MapGet("/tasks/{taskId:guid}/attachments", async (
 });
 
 api.MapMethods("/tasks/{taskId:guid}/attachments", ["POST", "PUT"], async (
+    HttpContext httpContext,
     Guid taskId,
     HttpRequest httpRequest,
     IGatedTaskRepository repo,
@@ -362,7 +452,7 @@ api.MapMethods("/tasks/{taskId:guid}/attachments", ["POST", "PUT"], async (
         ?? throw new ResourceNotFoundException($"Project group '{task.GroupId}' was not found.");
 
     Guid? actorId = Guid.TryParse(form["actorMemberId"], out var parsedActor) ? parsedActor : null;
-    var actor = ResolveActor(group, actorId);
+    var actor = await ResolveSessionActorAsync(httpContext, group, repo, actorId, ct);
     var oldCoverPath = kind == "cover" ? task.CoverPhoto?.StoredFilePath : null;
 
     var filesToProcess = kind == "cover" ? files.Take(1) : files;
@@ -492,6 +582,7 @@ api.MapGet("/tasks/{taskId:guid}/attachments/{attachmentId:guid}/inspect", async
 });
 
 api.MapDelete("/tasks/{taskId:guid}/attachments/{attachmentId:guid}", async (
+    HttpContext httpContext,
     Guid taskId,
     Guid attachmentId,
     Guid? actorMemberId,
@@ -503,7 +594,7 @@ api.MapDelete("/tasks/{taskId:guid}/attachments/{attachmentId:guid}", async (
     var task = await repo.GetTaskAggregateAsync(taskId, ct)
         ?? throw new ResourceNotFoundException($"Task '{taskId}' was not found.");
     var group = await repo.GetGroupByIdAsync(task.GroupId, ct)!;
-    var actor = group is not null ? ResolveActor(group, actorMemberId) : null;
+    var actor = group is not null ? await ResolveSessionActorAsync(httpContext, group, repo, actorMemberId, ct) : null;
 
     var deleted = await repo.DeleteTaskAttachmentAsync(
         taskId,
@@ -525,6 +616,7 @@ api.MapDelete("/tasks/{taskId:guid}/attachments/{attachmentId:guid}", async (
 });
 
 api.MapMethods("/tasks/{taskId:guid}/status", ["POST", "PUT", "PATCH"], async (
+    HttpContext httpContext,
     Guid taskId,
     ChangeTaskStatusRequest req,
     IGatedTaskRepository repo,
@@ -534,7 +626,7 @@ api.MapMethods("/tasks/{taskId:guid}/status", ["POST", "PUT", "PATCH"], async (
     var task = await repo.GetTaskAggregateAsync(taskId, ct)
         ?? throw new ResourceNotFoundException($"Task '{taskId}' was not found.");
     var group = await repo.GetGroupByIdAsync(task.GroupId, ct)!;
-    var actor = group is not null ? ResolveActor(group, req.ActorMemberId) : null;
+    var actor = group is not null ? await ResolveSessionActorAsync(httpContext, group, repo, req.ActorMemberId, ct) : null;
 
     var updated = await repo.TransitionTaskStatusAsync(
         taskId,
@@ -551,6 +643,7 @@ api.MapMethods("/tasks/{taskId:guid}/status", ["POST", "PUT", "PATCH"], async (
 // --- Requirements CRUD ---
 
 api.MapPost("/tasks/{taskId:guid}/requirements", async (
+    HttpContext httpContext,
     Guid taskId,
     CreateRequirementRequest req,
     IGatedTaskRepository repo,
@@ -563,7 +656,7 @@ api.MapPost("/tasks/{taskId:guid}/requirements", async (
 
     var nextOrder = task.Requirements.Count == 0 ? 1 : task.Requirements.Max(r => r.OrderIndex) + 1;
     var requirement = BuildRequirementFromRequest(taskId, req, req.OrderIndex ?? nextOrder);
-    var actor = group is not null ? ResolveActor(group, req.ActorMemberId) : null;
+    var actor = group is not null ? await ResolveSessionActorAsync(httpContext, group, repo, req.ActorMemberId, ct) : null;
 
     var auditEvent = TimelineEvent.Record(
         task.GroupId,
@@ -580,6 +673,7 @@ api.MapPost("/tasks/{taskId:guid}/requirements", async (
 });
 
 api.MapPut("/tasks/{taskId:guid}/requirements/{requirementId:guid}", async (
+    HttpContext httpContext,
     Guid taskId,
     Guid requirementId,
     CreateRequirementRequest req,
@@ -610,7 +704,7 @@ api.MapPut("/tasks/{taskId:guid}/requirements/{requirementId:guid}", async (
         existingId: requirementId,
         createdAtUtc: existing.CreatedAtUtc);
 
-    var actor = group is not null ? ResolveActor(group, req.ActorMemberId) : null;
+    var actor = group is not null ? await ResolveSessionActorAsync(httpContext, group, repo, req.ActorMemberId, ct) : null;
     var auditEvent = TimelineEvent.Record(
         task.GroupId,
         task.Id,
@@ -626,6 +720,7 @@ api.MapPut("/tasks/{taskId:guid}/requirements/{requirementId:guid}", async (
 });
 
 api.MapDelete("/tasks/{taskId:guid}/requirements/{requirementId:guid}", async (
+    HttpContext httpContext,
     Guid taskId,
     Guid requirementId,
     Guid? actorMemberId,
@@ -638,7 +733,7 @@ api.MapDelete("/tasks/{taskId:guid}/requirements/{requirementId:guid}", async (
     var reqItem = task.Requirements.FirstOrDefault(r => r.Id == requirementId)
         ?? throw new ResourceNotFoundException($"Requirement '{requirementId}' was not found.");
     var group = await repo.GetGroupByIdAsync(task.GroupId, ct)!;
-    var actor = group is not null ? ResolveActor(group, actorMemberId) : null;
+    var actor = group is not null ? await ResolveSessionActorAsync(httpContext, group, repo, actorMemberId, ct) : null;
 
     var auditEvent = TimelineEvent.Record(
         task.GroupId,
@@ -657,6 +752,7 @@ api.MapDelete("/tasks/{taskId:guid}/requirements/{requirementId:guid}", async (
 // --- Proof Submissions & Verification ---
 
 api.MapPost("/tasks/{taskId:guid}/submissions/file", async (
+    HttpContext httpContext,
     Guid taskId,
     HttpRequest httpRequest,
     IGatedTaskRepository repo,
@@ -678,10 +774,7 @@ api.MapPost("/tasks/{taskId:guid}/submissions/file", async (
         throw new DomainValidationException("A valid requirementId is required.");
     }
 
-    if (!Guid.TryParse(form["submittedByMemberId"], out var memberId))
-    {
-        throw new DomainValidationException("A valid submittedByMemberId is required.");
-    }
+    Guid? explicitMemberId = Guid.TryParse(form["submittedByMemberId"], out var parsedMemberId) ? parsedMemberId : null;
 
     var task = await repo.GetTaskAggregateAsync(taskId, ct)
         ?? throw new ResourceNotFoundException($"Task '{taskId}' was not found.");
@@ -697,7 +790,7 @@ api.MapPost("/tasks/{taskId:guid}/submissions/file", async (
 
     var group = await repo.GetGroupByIdAsync(task.GroupId, ct)
         ?? throw new ResourceNotFoundException($"Project group '{task.GroupId}' was not found.");
-    var actor = ResolveMemberStrict(group, memberId);
+    var actor = await ResolveSessionActorStrictAsync(httpContext, group, repo, explicitMemberId, ct);
 
     // If uploading a ZIP directory archive, verify it is a valid archive before writing to disk.
     if (ext == ".zip")
@@ -771,6 +864,7 @@ api.MapPost("/tasks/{taskId:guid}/submissions/file", async (
 }).DisableAntiforgery();
 
 api.MapPost("/tasks/{taskId:guid}/submissions/link", async (
+    HttpContext httpContext,
     Guid taskId,
     SubmitLinkProofRequest req,
     IGatedTaskRepository repo,
@@ -780,7 +874,7 @@ api.MapPost("/tasks/{taskId:guid}/submissions/link", async (
     var task = await repo.GetTaskAggregateAsync(taskId, ct)
         ?? throw new ResourceNotFoundException($"Task '{taskId}' was not found.");
     var group = await repo.GetGroupByIdAsync(task.GroupId, ct)!;
-    var actor = ResolveMemberStrict(group!, req.SubmittedByMemberId);
+    var actor = await ResolveSessionActorStrictAsync(httpContext, group!, repo, req.SubmittedByMemberId, ct);
     var requirement = task.Requirements.FirstOrDefault(r => r.Id == req.RequirementId)
         ?? throw new ResourceNotFoundException($"Requirement '{req.RequirementId}' was not found.");
 
@@ -805,6 +899,7 @@ api.MapPost("/tasks/{taskId:guid}/submissions/link", async (
 });
 
 api.MapPost("/tasks/{taskId:guid}/submissions/code", async (
+    HttpContext httpContext,
     Guid taskId,
     SubmitCodeProofRequest req,
     IGatedTaskRepository repo,
@@ -815,7 +910,7 @@ api.MapPost("/tasks/{taskId:guid}/submissions/code", async (
     var task = await repo.GetTaskAggregateAsync(taskId, ct)
         ?? throw new ResourceNotFoundException($"Task '{taskId}' was not found.");
     var group = await repo.GetGroupByIdAsync(task.GroupId, ct)!;
-    var actor = ResolveMemberStrict(group!, req.SubmittedByMemberId);
+    var actor = await ResolveSessionActorStrictAsync(httpContext, group!, repo, req.SubmittedByMemberId, ct);
     var requirement = task.Requirements.FirstOrDefault(r => r.Id == req.RequirementId)
         ?? throw new ResourceNotFoundException($"Requirement '{req.RequirementId}' was not found.");
 
@@ -850,6 +945,7 @@ api.MapPost("/tasks/{taskId:guid}/submissions/code", async (
 });
 
 api.MapPost("/tasks/{taskId:guid}/submissions/text", async (
+    HttpContext httpContext,
     Guid taskId,
     SubmitTextProofRequest req,
     IGatedTaskRepository repo,
@@ -859,7 +955,7 @@ api.MapPost("/tasks/{taskId:guid}/submissions/text", async (
     var task = await repo.GetTaskAggregateAsync(taskId, ct)
         ?? throw new ResourceNotFoundException($"Task '{taskId}' was not found.");
     var group = await repo.GetGroupByIdAsync(task.GroupId, ct)!;
-    var actor = ResolveMemberStrict(group!, req.SubmittedByMemberId);
+    var actor = await ResolveSessionActorStrictAsync(httpContext, group!, repo, req.SubmittedByMemberId, ct);
     var requirement = task.Requirements.FirstOrDefault(r => r.Id == req.RequirementId)
         ?? throw new ResourceNotFoundException($"Requirement '{req.RequirementId}' was not found.");
 
@@ -879,6 +975,7 @@ api.MapPost("/tasks/{taskId:guid}/submissions/text", async (
 });
 
 api.MapPost("/tasks/{taskId:guid}/submissions/approval", async (
+    HttpContext httpContext,
     Guid taskId,
     SubmitApprovalProofRequest req,
     IGatedTaskRepository repo,
@@ -888,7 +985,7 @@ api.MapPost("/tasks/{taskId:guid}/submissions/approval", async (
     var task = await repo.GetTaskAggregateAsync(taskId, ct)
         ?? throw new ResourceNotFoundException($"Task '{taskId}' was not found.");
     var group = await repo.GetGroupByIdAsync(task.GroupId, ct)!;
-    var actor = ResolveMemberStrict(group!, req.MemberId);
+    var actor = await ResolveSessionActorStrictAsync(httpContext, group!, repo, req.MemberId, ct);
     var requirement = task.Requirements.FirstOrDefault(r => r.Id == req.RequirementId)
         ?? throw new ResourceNotFoundException($"Requirement '{req.RequirementId}' was not found.");
 
@@ -917,6 +1014,7 @@ api.MapPost("/tasks/{taskId:guid}/submissions/approval", async (
 });
 
 api.MapPost("/tasks/{taskId:guid}/submissions/{submissionId:guid}/verify", async (
+    HttpContext httpContext,
     Guid taskId,
     Guid submissionId,
     ReviewSubmissionRequest req,
@@ -927,7 +1025,7 @@ api.MapPost("/tasks/{taskId:guid}/submissions/{submissionId:guid}/verify", async
     var task = await repo.GetTaskAggregateAsync(taskId, ct)
         ?? throw new ResourceNotFoundException($"Task '{taskId}' was not found.");
     var group = await repo.GetGroupByIdAsync(task.GroupId, ct)!;
-    var reviewer = ResolveMemberStrict(group!, req.ReviewerMemberId);
+    var reviewer = await ResolveSessionActorStrictAsync(httpContext, group!, repo, req.ReviewerMemberId, ct);
     var submission = task.ProofSubmissions.FirstOrDefault(s => s.Id == submissionId)
         ?? throw new ResourceNotFoundException($"Proof submission '{submissionId}' was not found.");
 
@@ -953,6 +1051,7 @@ api.MapPost("/tasks/{taskId:guid}/submissions/{submissionId:guid}/verify", async
 });
 
 api.MapPost("/tasks/{taskId:guid}/submissions/{submissionId:guid}/reject", async (
+    HttpContext httpContext,
     Guid taskId,
     Guid submissionId,
     ReviewSubmissionRequest req,
@@ -963,7 +1062,7 @@ api.MapPost("/tasks/{taskId:guid}/submissions/{submissionId:guid}/reject", async
     var task = await repo.GetTaskAggregateAsync(taskId, ct)
         ?? throw new ResourceNotFoundException($"Task '{taskId}' was not found.");
     var group = await repo.GetGroupByIdAsync(task.GroupId, ct)!;
-    var reviewer = ResolveMemberStrict(group!, req.ReviewerMemberId);
+    var reviewer = await ResolveSessionActorStrictAsync(httpContext, group!, repo, req.ReviewerMemberId, ct);
     var submission = task.ProofSubmissions.FirstOrDefault(s => s.Id == submissionId)
         ?? throw new ResourceNotFoundException($"Proof submission '{submissionId}' was not found.");
 
@@ -984,6 +1083,7 @@ api.MapPost("/tasks/{taskId:guid}/submissions/{submissionId:guid}/reject", async
 });
 
 api.MapMethods("/tasks/{taskId:guid}/submissions/{submissionId:guid}", ["PUT", "PATCH"], async (
+    HttpContext httpContext,
     Guid taskId,
     Guid submissionId,
     HttpRequest httpRequest,
@@ -1010,7 +1110,7 @@ api.MapMethods("/tasks/{taskId:guid}/submissions/{submissionId:guid}", ["PUT", "
         {
             actorId = submission.SubmittedByMemberId;
         }
-        actor = ResolveActor(group!, actorId);
+        actor = await ResolveSessionActorAsync(httpContext, group!, repo, actorId, ct);
 
         var title = form.ContainsKey("title") ? form["title"].ToString() : submission.Title;
         var notes = form.ContainsKey("notes") ? form["notes"].ToString() : submission.TextContent;
@@ -1071,7 +1171,7 @@ api.MapMethods("/tasks/{taskId:guid}/submissions/{submissionId:guid}", ["PUT", "
     {
         var editReq = await httpRequest.ReadFromJsonAsync<EditSubmissionRequest>(cancellationToken: ct)
             ?? throw new DomainValidationException("Invalid proof edit payload.");
-        actor = ResolveActor(group!, editReq.ActorMemberId ?? submission.SubmittedByMemberId);
+        actor = await ResolveSessionActorAsync(httpContext, group!, repo, editReq.ActorMemberId ?? submission.SubmittedByMemberId, ct);
 
         submission.UpdateProof(
             title: editReq.Title,
@@ -1112,6 +1212,7 @@ api.MapMethods("/tasks/{taskId:guid}/submissions/{submissionId:guid}", ["PUT", "
 }).DisableAntiforgery();
 
 api.MapDelete("/tasks/{taskId:guid}/submissions/{submissionId:guid}", async (
+    HttpContext httpContext,
     Guid taskId,
     Guid submissionId,
     Guid? actorMemberId,
@@ -1125,7 +1226,7 @@ api.MapDelete("/tasks/{taskId:guid}/submissions/{submissionId:guid}", async (
     var submission = task.ProofSubmissions.FirstOrDefault(s => s.Id == submissionId)
         ?? throw new ResourceNotFoundException($"Proof submission '{submissionId}' was not found.");
     var group = await repo.GetGroupByIdAsync(task.GroupId, ct)!;
-    var actor = group is not null ? ResolveActor(group, actorMemberId) : null;
+    var actor = group is not null ? await ResolveSessionActorAsync(httpContext, group, repo, actorMemberId, ct) : null;
 
     var auditEvent = TimelineEvent.Record(
         task.GroupId,
@@ -1404,7 +1505,8 @@ api.MapGet("/proofs/{submissionId:guid}/annotations", async (
     return Results.Ok(items);
 });
 
-api.MapPost("/proofs/{submissionId:guid}/annotations", async (
+api.MapMethods("/proofs/{submissionId:guid}/annotations", ["POST", "PUT", "PATCH"], async (
+    HttpContext httpContext,
     Guid submissionId,
     CreateAnnotationRequest req,
     IGatedTaskRepository repo,
@@ -1416,7 +1518,7 @@ api.MapPost("/proofs/{submissionId:guid}/annotations", async (
         ?? throw new ResourceNotFoundException($"Task '{submission.TaskId}' was not found.");
     var group = await repo.GetGroupByIdAsync(task.GroupId, ct)
         ?? throw new ResourceNotFoundException($"Project group '{task.GroupId}' was not found.");
-    var author = ResolveMemberStrict(group, req.AuthorMemberId);
+    var author = await ResolveSessionActorStrictAsync(httpContext, group, repo, req.AuthorMemberId, ct);
 
     var annotation = ProofAnnotation.Create(
         submission.Id,
@@ -1468,6 +1570,7 @@ api.MapGet("/tasks/{taskId:guid}/timeline", async (Guid taskId, IGatedTaskReposi
 });
 
 api.MapPost("/tasks/{taskId:guid}/timeline", async (
+    HttpContext httpContext,
     Guid taskId,
     CreateTimelineNoteRequest req,
     IGatedTaskRepository repo,
@@ -1476,7 +1579,7 @@ api.MapPost("/tasks/{taskId:guid}/timeline", async (
     var task = await repo.GetTaskAggregateAsync(taskId, ct)
         ?? throw new ResourceNotFoundException($"Task '{taskId}' was not found.");
     var group = await repo.GetGroupByIdAsync(task.GroupId, ct)!;
-    var actor = group is not null ? ResolveActor(group, req.ActorMemberId) : null;
+    var actor = group is not null ? await ResolveSessionActorAsync(httpContext, group, repo, req.ActorMemberId, ct) : null;
 
     var timelineEvent = TimelineEvent.Record(
         task.GroupId,
@@ -1497,6 +1600,83 @@ app.MapFallbackToFile("index.html");
 app.Run();
 
 // --- Local Helpers & DTOs ---
+
+static async Task<GroupMember?> ResolveSessionActorAsync(
+    HttpContext httpContext,
+    ProjectGroup group,
+    IGatedTaskRepository repo,
+    Guid? explicitMemberId,
+    CancellationToken ct)
+{
+    if (httpContext.Items["CurrentUser"] is UserAccount currentUser)
+    {
+        var existing = group.Members.FirstOrDefault(m =>
+            string.Equals(m.Email, currentUser.Email, StringComparison.OrdinalIgnoreCase));
+        if (existing is not null)
+        {
+            return existing;
+        }
+
+        var enrolled = GroupMember.Create(group.Id, currentUser.FullName, currentUser.Email, currentUser.DefaultRole);
+        await repo.AddMemberAsync(enrolled, ct);
+        group.AttachMember(enrolled);
+        return enrolled;
+    }
+
+    return ResolveActor(group, explicitMemberId);
+}
+
+static async Task<GroupMember> ResolveSessionActorStrictAsync(
+    HttpContext httpContext,
+    ProjectGroup group,
+    IGatedTaskRepository repo,
+    Guid? explicitMemberId,
+    CancellationToken ct)
+{
+    if (httpContext.Items["CurrentUser"] is UserAccount currentUser)
+    {
+        var existing = group.Members.FirstOrDefault(m =>
+            string.Equals(m.Email, currentUser.Email, StringComparison.OrdinalIgnoreCase));
+        if (existing is not null)
+        {
+            return existing;
+        }
+
+        var enrolled = GroupMember.Create(group.Id, currentUser.FullName, currentUser.Email, currentUser.DefaultRole);
+        await repo.AddMemberAsync(enrolled, ct);
+        group.AttachMember(enrolled);
+        return enrolled;
+    }
+
+    if (!explicitMemberId.HasValue || explicitMemberId.Value == Guid.Empty)
+    {
+        throw new DomainValidationException("Please sign in or provide a valid member ID.");
+    }
+
+    return ResolveMemberStrict(group, explicitMemberId.Value);
+}
+
+static void SetSessionCookie(HttpResponse response, AuthSession session)
+{
+    response.Cookies.Append(SessionCookieName, session.Token, new CookieOptions
+    {
+        HttpOnly = true,
+        SameSite = SameSiteMode.Lax,
+        IsEssential = true,
+        Path = "/",
+        Expires = session.ExpiresAtUtc
+    });
+}
+
+static object MapUserDto(UserAccount u) => new
+{
+    u.Id,
+    u.FullName,
+    u.Email,
+    u.DefaultRole,
+    u.AvatarInitials,
+    u.CreatedAtUtc
+};
 
 static GroupMember? ResolveActor(ProjectGroup group, Guid? actorMemberId)
 {
@@ -2023,14 +2203,14 @@ internal sealed record CreateRequirementRequest(
     bool? RequireReviewerVerification,
     Guid? ActorMemberId);
 
-internal sealed record SubmitLinkProofRequest(Guid RequirementId, Guid SubmittedByMemberId, string ExternalUrl, string? Notes, string? Title = null, bool PromoteToReview = false);
-internal sealed record SubmitTextProofRequest(Guid RequirementId, Guid SubmittedByMemberId, string TextContent, bool PromoteToReview = false);
-internal sealed record SubmitCodeProofRequest(Guid RequirementId, Guid SubmittedByMemberId, string Title, string CodeLanguage, string CodeContent, bool PromoteToReview = false);
+internal sealed record SubmitLinkProofRequest(Guid RequirementId, Guid? SubmittedByMemberId, string ExternalUrl, string? Notes, string? Title = null, bool PromoteToReview = false);
+internal sealed record SubmitTextProofRequest(Guid RequirementId, Guid? SubmittedByMemberId, string TextContent, bool PromoteToReview = false);
+internal sealed record SubmitCodeProofRequest(Guid RequirementId, Guid? SubmittedByMemberId, string Title, string CodeLanguage, string CodeContent, bool PromoteToReview = false);
 internal sealed record EditSubmissionRequest(Guid? ActorMemberId, string? Title, string? TextContent, string? ExternalUrl, string? CodeLanguage);
-internal sealed record SubmitApprovalProofRequest(Guid RequirementId, Guid MemberId, string? Notes, bool SignOffDirectly = false);
-internal sealed record ReviewSubmissionRequest(Guid ReviewerMemberId, string? Notes);
+internal sealed record SubmitApprovalProofRequest(Guid RequirementId, Guid? MemberId, string? Notes, bool SignOffDirectly = false);
+internal sealed record ReviewSubmissionRequest(Guid? ReviewerMemberId, string? Notes);
 internal sealed record CreateAnnotationRequest(
-    Guid AuthorMemberId,
+    Guid? AuthorMemberId,
     string? AnnotationKind,
     string? HighlightColor,
     string? SelectedText,
@@ -2040,6 +2220,8 @@ internal sealed record CreateAnnotationRequest(
     string? CommentBody);
 internal sealed record CreateTimelineNoteRequest(string Summary, Guid? ActorMemberId);
 internal sealed record UpdateGroupBackgroundRequest(string? PresetKey);
+internal sealed record RegisterRequest(string FullName, string Email, string Password, string? Role = null);
+internal sealed record LoginRequest(string Email, string Password);
 
 internal sealed record StoredFileInspection(
     string PreviewKind,

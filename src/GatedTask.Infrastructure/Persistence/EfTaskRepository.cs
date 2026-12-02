@@ -884,6 +884,116 @@ public sealed class EfTaskRepository : IGatedTaskRepository
     }
 
     /// <inheritdoc />
+    public async Task<UserAccount> CreateUserAsync(UserAccount user, CancellationToken cancellationToken = default)
+    {
+        await _db.ExecuteInTransactionAsync(async (conn, tx) =>
+        {
+            await using var dupCmd = AppDbContext.CreateCommand(conn, tx,
+                "SELECT COUNT(*) FROM Users WHERE LOWER(Email) = LOWER(@Email);",
+                ("@Email", user.Email));
+            if (Convert.ToInt64(await dupCmd.ExecuteScalarAsync(cancellationToken)) > 0)
+            {
+                throw new DomainValidationException($"An account with email '{user.Email}' already exists.");
+            }
+
+            await using var cmd = AppDbContext.CreateCommand(conn, tx,
+                """
+                INSERT INTO Users (Id, FullName, Email, PasswordHash, DefaultRole, AvatarInitials, CreatedAtUtc)
+                VALUES (@Id, @FullName, @Email, @PasswordHash, @DefaultRole, @AvatarInitials, @CreatedAtUtc);
+                """,
+                ("@Id", user.Id.ToString()),
+                ("@FullName", user.FullName),
+                ("@Email", user.Email),
+                ("@PasswordHash", user.PasswordHash),
+                ("@DefaultRole", user.DefaultRole),
+                ("@AvatarInitials", user.AvatarInitials),
+                ("@CreatedAtUtc", FormatDate(user.CreatedAtUtc)));
+            await cmd.ExecuteNonQueryAsync(cancellationToken);
+        }, cancellationToken);
+
+        return user;
+    }
+
+    /// <inheritdoc />
+    public async Task<UserAccount?> GetUserByEmailAsync(string email, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(email)) return null;
+        await using var conn = await _db.OpenConnectionAsync(cancellationToken);
+        await using var cmd = AppDbContext.CreateCommand(conn, null,
+            "SELECT * FROM Users WHERE LOWER(Email) = LOWER(@Email) LIMIT 1;",
+            ("@Email", email.Trim()));
+        await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+        return await reader.ReadAsync(cancellationToken) ? MapUserAccount(reader) : null;
+    }
+
+    /// <inheritdoc />
+    public async Task<UserAccount?> GetUserByIdAsync(Guid userId, CancellationToken cancellationToken = default)
+    {
+        await using var conn = await _db.OpenConnectionAsync(cancellationToken);
+        await using var cmd = AppDbContext.CreateCommand(conn, null,
+            "SELECT * FROM Users WHERE Id = @Id LIMIT 1;",
+            ("@Id", userId.ToString()));
+        await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+        return await reader.ReadAsync(cancellationToken) ? MapUserAccount(reader) : null;
+    }
+
+    /// <inheritdoc />
+    public async Task<AuthSession> CreateSessionAsync(AuthSession session, CancellationToken cancellationToken = default)
+    {
+        await _db.ExecuteInTransactionAsync(async (conn, tx) =>
+        {
+            await using var pruneCmd = AppDbContext.CreateCommand(conn, tx,
+                "DELETE FROM UserSessions WHERE ExpiresAtUtc <= @Now;",
+                ("@Now", FormatDate(DateTime.UtcNow)));
+            await pruneCmd.ExecuteNonQueryAsync(cancellationToken);
+
+            await using var cmd = AppDbContext.CreateCommand(conn, tx,
+                """
+                INSERT INTO UserSessions (Token, UserId, ExpiresAtUtc, CreatedAtUtc)
+                VALUES (@Token, @UserId, @ExpiresAtUtc, @CreatedAtUtc);
+                """,
+                ("@Token", session.Token),
+                ("@UserId", session.UserId.ToString()),
+                ("@ExpiresAtUtc", FormatDate(session.ExpiresAtUtc)),
+                ("@CreatedAtUtc", FormatDate(session.CreatedAtUtc)));
+            await cmd.ExecuteNonQueryAsync(cancellationToken);
+        }, cancellationToken);
+
+        return session;
+    }
+
+    /// <inheritdoc />
+    public async Task<UserAccount?> GetUserBySessionTokenAsync(string token, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(token)) return null;
+        await using var conn = await _db.OpenConnectionAsync(cancellationToken);
+        await using var cmd = AppDbContext.CreateCommand(conn, null,
+            """
+            SELECT u.* FROM UserSessions s
+            INNER JOIN Users u ON u.Id = s.UserId
+            WHERE s.Token = @Token AND s.ExpiresAtUtc > @Now
+            LIMIT 1;
+            """,
+            ("@Token", token.Trim()),
+            ("@Now", FormatDate(DateTime.UtcNow)));
+        await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+        return await reader.ReadAsync(cancellationToken) ? MapUserAccount(reader) : null;
+    }
+
+    /// <inheritdoc />
+    public async Task DeleteSessionAsync(string token, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(token)) return;
+        await _db.ExecuteInTransactionAsync(async (conn, tx) =>
+        {
+            await using var cmd = AppDbContext.CreateCommand(conn, tx,
+                "DELETE FROM UserSessions WHERE Token = @Token;",
+                ("@Token", token.Trim()));
+            await cmd.ExecuteNonQueryAsync(cancellationToken);
+        }, cancellationToken);
+    }
+
+    /// <inheritdoc />
     public async Task<GroupTask> TransitionTaskStatusAsync(
         Guid taskId,
         TaskLifecycleStatus targetStatus,
@@ -1367,6 +1477,14 @@ public sealed class EfTaskRepository : IGatedTaskRepository
         GetNullableGuid(r, "UploadedByMemberId"),
         GetNullableString(r, "UploadedByName"),
         ParseDate(r.GetString(r.GetOrdinal("UploadedAtUtc"))));
+
+    private static UserAccount MapUserAccount(SqliteDataReader r) => new(
+        Guid.Parse(r.GetString(r.GetOrdinal("Id"))),
+        r.GetString(r.GetOrdinal("FullName")),
+        r.GetString(r.GetOrdinal("Email")),
+        r.GetString(r.GetOrdinal("PasswordHash")),
+        r.GetString(r.GetOrdinal("DefaultRole")),
+        ParseDate(r.GetString(r.GetOrdinal("CreatedAtUtc"))));
 
     private static TimelineEvent MapTimelineEvent(SqliteDataReader r) => new(
         Guid.Parse(r.GetString(r.GetOrdinal("Id"))),

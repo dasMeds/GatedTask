@@ -379,4 +379,21 @@ public sealed class PolymorphicRequirementTests
         Assert.Throws<DomainValidationException>(() =>
             TaskAttachment.CreateCover(taskId, "notes.txt", "task/notes.txt", "text/plain", 128));
     }
+
+    [Fact]
+    public void UserAccountAndPasswordHasher_EnforcesValidationAndRoundTripVerify()
+    {
+        var hash = PasswordHasher.Hash("SecurePass99");
+        Assert.True(PasswordHasher.Verify("SecurePass99", hash));
+        Assert.False(PasswordHasher.Verify("WrongPass", hash));
+
+        var user = UserAccount.Register("Jordan Cruz", "Jordan.Cruz@University.EDU", hash, "Developer");
+        Assert.Equal("jordan.cruz@university.edu", user.Email);
+        Assert.Equal("JC", user.AvatarInitials);
+        Assert.Equal("Developer", user.DefaultRole);
+
+        Assert.Throws<DomainValidationException>(() => PasswordHasher.Hash("123"));
+        Assert.Throws<DomainValidationException>(() => UserAccount.Register("", "bad@mail.com", hash));
+        Assert.Throws<DomainValidationException>(() => UserAccount.Register("Name", "not-an-email", hash));
+    }
 }
