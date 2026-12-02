@@ -1398,6 +1398,42 @@
     renderTimeline(task);
   }
 
+  /** Formats requirement rule summary into a concise human-readable line without raw CSV extension walls. */
+  function formatRequirementRule(req) {
+    if (req.kind === "File") {
+      const mb = req.maxFileSizeBytes ? Math.max(1, Math.round(req.maxFileSizeBytes / (1024 * 1024))) : 10;
+      const rawCsv = (req.allowedExtensionsCsv || "").trim();
+      const exts = rawCsv ? rawCsv.split(",").map((x) => x.trim().toLowerCase()).filter(Boolean) : [];
+      let formatLabel = "Files, docs, code & ZIP";
+      if (exts.length > 0 && exts.length <= 3) {
+        formatLabel = exts.join(", ");
+      } else if (exts.length > 3) {
+        const docs = new Set([".pdf", ".docx", ".txt", ".md"]);
+        const imgs = new Set([".png", ".jpg", ".jpeg", ".webp", ".gif"]);
+        const hasDocs = exts.some((x) => docs.has(x));
+        const hasImgs = exts.some((x) => imgs.has(x));
+        const hasZip = exts.includes(".zip");
+        const hasCode = exts.some((x) => !docs.has(x) && !imgs.has(x) && x !== ".zip");
+        if (hasDocs && hasCode && hasZip && hasImgs) {
+          formatLabel = "Files, docs, code & ZIP";
+        } else {
+          const cats = [];
+          if (hasDocs) cats.push("Docs");
+          if (hasCode) cats.push("Code");
+          if (hasZip) cats.push("ZIP");
+          if (hasImgs) cats.push("Images");
+          formatLabel = cats.length > 1
+            ? `${cats.slice(0, -1).join(", ")} & ${cats[cats.length - 1]}`
+            : (cats[0] || "Allowed files");
+        }
+      }
+      const verifyNote = req.requireReviewerVerification ? " · Reviewer verification" : "";
+      return `${formatLabel} · ≤ ${mb} MB${verifyNote}`;
+    }
+
+    return req.ruleDescription || "";
+  }
+
   function renderUnifiedChecklist(task) {
     // Always display latest requirements first (newest CreatedAtUtc / highest OrderIndex on top).
     const reqs = [...(task.requirements || [])].sort((a, b) => {
@@ -1427,8 +1463,8 @@
                 <h3 class="checklist-title">${escapeHtml(req.title)}</h3>
                 <span class="req-state ${stateInfo.cssClass}">${escapeHtml(stateInfo.label)}</span>
               </div>
-              <p class="checklist-rule" title="${escapeHtml(req.allowedExtensionsCsv || "")}">
-                ${escapeHtml(formatLabel(req.kind))} · ${req.isMandatory ? "Required" : "Optional"} · ${escapeHtml(req.ruleDescription)}
+              <p class="checklist-rule" title="${escapeHtml(req.allowedExtensionsCsv || req.ruleDescription || "")}">
+                ${escapeHtml(formatLabel(req.kind))} · ${req.isMandatory ? "Required" : "Optional"} · ${escapeHtml(formatRequirementRule(req))}
               </p>
               ${req.description && req.description.trim() ? `<p class="req-module-desc"><span class="req-module-desc-label">Module Description:</span> ${escapeHtml(req.description)}</p>` : ""}
               ${!req.isSatisfied && req.blockerReason ? `<p class="checklist-rule">${escapeHtml(req.blockerReason)}</p>` : ""}
@@ -3283,7 +3319,20 @@
     return options;
   }
 
-  /** Opens a focused right-side Comment Thread Drawer allowing replies, inline file uploads, and clickable module links. */
+  /** Computes compact 2-letter initials and a consistent calm avatar tint for a participant name. */
+  function resolveDiscordAvatar(name) {
+    const clean = String(name || "TM").trim();
+    const parts = clean.split(/\s+/).filter(Boolean);
+    const initials = parts.length >= 2
+      ? `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase()
+      : clean.slice(0, 2).toUpperCase();
+    const palette = ["#2563eb", "#0d9488", "#7c3aed", "#db2777", "#d97706", "#0284c7"];
+    let hash = 0;
+    for (let i = 0; i < clean.length; i++) hash = (hash * 31 + clean.charCodeAt(i)) >>> 0;
+    return { initials, color: palette[hash % palette.length] };
+  }
+
+  /** Opens a focused Discord-style Comment Thread Drawer supporting replies, inline file uploads, and clickable module links. */
   async function openCommentThreadDrawer(opts) {
     const {
       threadRootId,
@@ -3292,7 +3341,6 @@
       submission = null,
       rootAuthor = "Team Member",
       rootTimestamp = null,
-      rootTitle = "Comment Thread",
       rootBody = "",
       rootExcerpt = "",
       rootColor = "yellow",
@@ -3303,129 +3351,164 @@
     el.threadDrawerSubtitle.textContent = submission
       ? `Proof: ${submission.title || submission.originalFileName || "Submission"} · Task #${task.taskNumber}`
       : `Task #${task.taskNumber}: ${task.title}`;
-    el.threadDrawerBody.innerHTML = `<p class="muted-text">Loading thread replies...</p>`;
+    el.threadDrawerBody.innerHTML = `<div class="discord-empty-note">Loading thread...</div>`;
     el.threadDrawerBackdrop.classList.remove("hidden");
 
     try {
+      // Gracefully fall back to empty replies if 404 is returned (e.g., fresh/uncreated thread root).
+      const repliesPromise = apiRequest(`/api/threads/${threadRootId}/replies`).catch((err) => {
+        if (err && err.status === 404) return [];
+        throw err;
+      });
+
       const [repliesData, moduleOptions] = await Promise.all([
-        apiRequest(`/api/threads/${threadRootId}/replies`),
+        repliesPromise,
         loadModuleLinkOptions(task)
       ]);
       let replies = Array.isArray(repliesData) ? repliesData : [];
       let pendingFile = null;
+      let pendingModule = null;
 
-      const rootTime = rootTimestamp ? ` · ${formatDateTime(rootTimestamp)}` : "";
-      const moduleSelectOptions = [`<option value="">Link a module (optional)...</option>`]
+      const rootTime = rootTimestamp ? formatDateTime(rootTimestamp) : "";
+      const starterAvatar = resolveDiscordAvatar(rootAuthor);
+      const moduleSelectOptions = [`<option value="">Select a module to link...</option>`]
         .concat(moduleOptions.map((m) =>
           `<option value="${escapeHtml(m.taskId)}|${escapeHtml(m.requirementId)}|${escapeHtml(m.title)}">${escapeHtml(m.label)}</option>`
         )).join("");
 
       el.threadDrawerBody.innerHTML = `
-        <div class="thread-root-banner">
-          <div class="proof-comment-head">
-            <span><strong>${escapeHtml(rootAuthor)}</strong>${escapeHtml(rootTime)}</span>
-            <span class="meta-text">${escapeHtml(threadKind === "timeline" ? "Activity Note" : "Proof Comment")}</span>
-          </div>
-          ${rootExcerpt ? `<span class="proof-comment-excerpt hl-${escapeHtml(rootColor)}">“${escapeHtml(rootExcerpt)}”</span>` : ""}
-          ${rootBody ? `<p class="thread-reply-body">${escapeHtml(rootBody)}</p>` : `<p class="muted-text">No message text on this comment.</p>`}
-        </div>
-
-        <div class="section-top-row">
-          <span class="proof-message-label" style="margin-bottom:0;">Thread Replies</span>
-          <span id="threadReplyCountChip" class="meta-text">${replies.length}</span>
-        </div>
-
-        <div id="threadRepliesList" class="thread-replies-list"></div>
-
-        <form id="threadReplyForm" class="thread-composer">
-          <textarea id="threadMessageInput" class="textarea-input" style="min-height:70px;" placeholder="Reply in this thread..."></textarea>
-          <div class="thread-composer-controls">
-            <div>
-              <label class="field-label" style="margin:0;">Attach supporting file
-                <input id="threadFileInput" type="file" class="text-input" accept="${Array.from(SUPPORTED_UPLOAD_EXTENSIONS).join(",")}" />
-              </label>
-            </div>
-            <div>
-              <label class="field-label" style="margin:0;">Link module / requirement
-                <select id="threadModuleSelect" class="select-input">${moduleSelectOptions}</select>
-              </label>
+        <div id="threadScrollArea" class="thread-scroll-area">
+          <div class="discord-starter-quote">
+            <span class="discord-avatar" style="background-color:${starterAvatar.color};">${escapeHtml(starterAvatar.initials)}</span>
+            <div class="discord-msg-main">
+              <div class="discord-starter-meta">
+                <strong>${escapeHtml(rootAuthor)}</strong>
+                <span class="discord-starter-tag">${escapeHtml(threadKind === "timeline" ? "Activity" : "Highlight")}</span>
+                ${rootTime ? `<span class="discord-msg-time">${escapeHtml(rootTime)}</span>` : ""}
+              </div>
+              ${rootExcerpt ? `<span class="proof-comment-excerpt hl-${escapeHtml(rootColor)}">“${escapeHtml(rootExcerpt)}”</span>` : ""}
+              ${rootBody ? `<p class="thread-reply-body">${escapeHtml(rootBody)}</p>` : `<p class="meta-text" style="margin:0;">Highlighted excerpt</p>`}
             </div>
           </div>
-          <div id="threadPickedFileRow" class="thread-attachment-preview hidden"></div>
-          <div class="modal-footer" style="margin-top:2px;">
-            <button type="button" class="btn btn-secondary btn-sm" id="btnCloseThreadFooter">Close</button>
-            <button type="submit" class="btn btn-primary btn-sm" id="btnSendThreadReply">Post Reply</button>
+
+          <div class="discord-divider"><span id="threadDividerLabel">Replies (${replies.length})</span></div>
+          <div id="threadRepliesList" class="discord-msg-stream"></div>
+        </div>
+
+        <form id="threadReplyForm" class="discord-composer-dock">
+          <div id="threadPendingRow" class="discord-pending-row hidden"></div>
+          <div id="threadModulePickerRow" class="discord-module-picker-row hidden">
+            <select id="threadModuleSelect" class="select-input">${moduleSelectOptions}</select>
+            <button type="button" id="btnHideModulePicker" class="btn btn-secondary btn-xs">Done</button>
+          </div>
+          <div class="discord-composer-bar">
+            <input id="threadFileInput" type="file" class="hidden" accept="${Array.from(SUPPORTED_UPLOAD_EXTENSIONS).join(",")}" />
+            <button type="button" id="btnThreadPickFile" class="discord-composer-tool" title="Attach file (image, PDF, DOCX, code, ZIP)">+ File</button>
+            <button type="button" id="btnThreadToggleModule" class="discord-composer-tool" title="Link a module / requirement"># Module</button>
+            <textarea id="threadMessageInput" rows="1" class="discord-composer-input" placeholder="Reply to thread..."></textarea>
+            <button type="submit" id="btnSendThreadReply" class="btn btn-primary btn-xs btn-nowrap">Send</button>
           </div>
         </form>
       `;
 
+      const scrollArea = el.threadDrawerBody.querySelector("#threadScrollArea");
       const repliesList = el.threadDrawerBody.querySelector("#threadRepliesList");
-      const countChip = el.threadDrawerBody.querySelector("#threadReplyCountChip");
+      const dividerLabel = el.threadDrawerBody.querySelector("#threadDividerLabel");
       const fileInput = el.threadDrawerBody.querySelector("#threadFileInput");
-      const filePreviewRow = el.threadDrawerBody.querySelector("#threadPickedFileRow");
-      const msgInput = el.threadDrawerBody.querySelector("#threadMessageInput");
+      const btnPickFile = el.threadDrawerBody.querySelector("#btnThreadPickFile");
+      const btnToggleModule = el.threadDrawerBody.querySelector("#btnThreadToggleModule");
+      const modulePickerRow = el.threadDrawerBody.querySelector("#threadModulePickerRow");
       const moduleSelect = el.threadDrawerBody.querySelector("#threadModuleSelect");
+      const pendingRow = el.threadDrawerBody.querySelector("#threadPendingRow");
+      const msgInput = el.threadDrawerBody.querySelector("#threadMessageInput");
 
-      const renderPickedFile = () => {
-        if (!pendingFile) {
-          filePreviewRow.classList.add("hidden");
-          filePreviewRow.innerHTML = "";
-          return;
+      const renderPendingChips = () => {
+        const chips = [];
+        if (pendingFile) {
+          chips.push(`
+            <span class="discord-pending-pill">
+              <strong>${escapeHtml(pendingFile.name)}</strong> (${escapeHtml(formatBytes(pendingFile.size))})
+              <button type="button" class="discord-pending-clear" id="btnClearPendingFile" title="Remove attachment">&times;</button>
+            </span>
+          `);
         }
-        const meta = describePickedFile(pendingFile);
-        filePreviewRow.classList.remove("hidden");
-        filePreviewRow.innerHTML = `
-          <span><strong>${escapeHtml(pendingFile.name)}</strong> · ${escapeHtml(meta)}</span>
-          <button type="button" class="btn-ghost btn-xs btn-danger-text" id="btnClearThreadFile">Clear</button>
-        `;
-        filePreviewRow.querySelector("#btnClearThreadFile")?.addEventListener("click", () => {
-          pendingFile = null;
-          fileInput.value = "";
-          renderPickedFile();
-        });
+        if (pendingModule) {
+          chips.push(`
+            <span class="discord-pending-pill">
+              Module: <strong>${escapeHtml(pendingModule.title)}</strong>
+              <button type="button" class="discord-pending-clear" id="btnClearPendingModule" title="Remove linked module">&times;</button>
+            </span>
+          `);
+        }
+
+        if (chips.length === 0) {
+          pendingRow.innerHTML = "";
+          pendingRow.classList.add("hidden");
+        } else {
+          pendingRow.innerHTML = chips.join("");
+          pendingRow.classList.remove("hidden");
+          pendingRow.querySelector("#btnClearPendingFile")?.addEventListener("click", () => {
+            pendingFile = null;
+            fileInput.value = "";
+            renderPendingChips();
+          });
+          pendingRow.querySelector("#btnClearPendingModule")?.addEventListener("click", () => {
+            pendingModule = null;
+            moduleSelect.value = "";
+            btnToggleModule.classList.remove("active");
+            renderPendingChips();
+          });
+        }
       };
 
       const renderReplies = () => {
-        countChip.textContent = String(replies.length);
+        dividerLabel.textContent = `Replies (${replies.length})`;
         if (typeof onReplyCountChange === "function") {
           onReplyCountChange(replies.length);
         }
 
         if (replies.length === 0) {
-          repliesList.innerHTML = `<p class="muted-text">No replies yet. Start the discussion below, attach files, or link a module.</p>`;
+          repliesList.innerHTML = `<div class="discord-empty-note">No replies yet — start the thread below.</div>`;
           return;
         }
 
         repliesList.innerHTML = replies.map((r) => {
+          const av = resolveDiscordAvatar(r.authorName);
           const extTag = r.languageDisplayName || (r.attachmentFileName?.includes(".") ? r.attachmentFileName.split(".").pop().toUpperCase().slice(0, 5) : "FILE");
           const attachmentHtml = r.attachmentFileName ? `
-            <div class="thread-reply-attachment">
+            <div class="discord-attachment-chip">
               <div class="thread-reply-attachment-meta">
-                <span class="proof-type-tile" style="height:28px;min-width:34px;font-size:10px;">${escapeHtml(extTag)}</span>
+                <span class="proof-type-tile" style="height:26px;min-width:32px;font-size:10px;">${escapeHtml(extTag)}</span>
                 <div style="min-width:0;">
                   <div class="thread-reply-attachment-name" title="${escapeHtml(r.attachmentFileName)}">${escapeHtml(r.attachmentFileName)}</div>
                   <div class="meta-text">${escapeHtml(formatBytes(r.attachmentSizeBytes))}</div>
                 </div>
               </div>
-              <button type="button" class="btn btn-secondary btn-xs" data-preview-reply="${r.id}">View Inline</button>
+              <button type="button" class="btn btn-secondary btn-xs btn-nowrap" data-preview-reply="${r.id}">View Inline</button>
             </div>
           ` : "";
 
           const moduleChipHtml = r.linkedRequirementId ? `
             <button type="button" class="thread-module-chip" data-jump-task="${escapeHtml(r.linkedTaskId || r.taskId)}" data-jump-req="${escapeHtml(r.linkedRequirementId)}">
-              Module: ${escapeHtml(r.linkedModuleTitle || "Open Module")} ↗
+              # ${escapeHtml(r.linkedModuleTitle || "Open Module")} ↗
             </button>
           ` : "";
 
           return `
-            <div class="thread-reply-card">
-              <div class="proof-comment-head">
-                <span><strong>${escapeHtml(r.authorName)}</strong> · ${escapeHtml(formatDateTime(r.createdAtUtc))}</span>
-                <button type="button" class="btn-ghost btn-xs btn-danger-text" data-del-reply="${r.id}">Remove</button>
+            <div class="discord-msg-row">
+              <span class="discord-avatar" style="background-color:${av.color};">${escapeHtml(av.initials)}</span>
+              <div class="discord-msg-main">
+                <div class="discord-msg-head">
+                  <div class="discord-msg-author-row">
+                    <span class="discord-msg-author">${escapeHtml(r.authorName)}</span>
+                    <span class="discord-msg-time">${escapeHtml(formatDateTime(r.createdAtUtc))}</span>
+                  </div>
+                  <button type="button" class="btn-ghost btn-xs btn-danger-text discord-msg-remove" data-del-reply="${r.id}">Remove</button>
+                </div>
+                ${r.messageBody ? `<p class="thread-reply-body">${escapeHtml(r.messageBody)}</p>` : ""}
+                ${attachmentHtml}
+                ${moduleChipHtml}
               </div>
-              ${r.messageBody ? `<p class="thread-reply-body">${escapeHtml(r.messageBody)}</p>` : ""}
-              ${attachmentHtml}
-              ${moduleChipHtml}
             </div>
           `;
         }).join("");
@@ -3459,6 +3542,8 @@
 
       renderReplies();
 
+      btnPickFile.addEventListener("click", () => fileInput.click());
+
       fileInput.addEventListener("change", () => {
         const picked = fileInput.files?.[0] || null;
         if (picked) {
@@ -3467,32 +3552,55 @@
             showToast(errMsg, "error");
             fileInput.value = "";
             pendingFile = null;
-            renderPickedFile();
+            renderPendingChips();
             return;
           }
         }
         pendingFile = picked;
-        renderPickedFile();
+        renderPendingChips();
       });
 
-      el.threadDrawerBody.querySelector("#btnCloseThreadFooter").addEventListener("click", closeThreadDrawer);
+      btnToggleModule.addEventListener("click", () => {
+        const willOpen = modulePickerRow.classList.contains("hidden");
+        modulePickerRow.classList.toggle("hidden", !willOpen);
+        btnToggleModule.classList.toggle("active", willOpen || Boolean(pendingModule));
+        if (willOpen) moduleSelect.focus();
+      });
+
+      el.threadDrawerBody.querySelector("#btnHideModulePicker").addEventListener("click", () => {
+        modulePickerRow.classList.add("hidden");
+        btnToggleModule.classList.toggle("active", Boolean(pendingModule));
+      });
+
+      moduleSelect.addEventListener("change", () => {
+        const raw = moduleSelect.value;
+        if (!raw) {
+          pendingModule = null;
+        } else {
+          const parts = raw.split("|");
+          pendingModule = {
+            taskId: parts[0] || "",
+            requirementId: parts[1] || "",
+            title: parts.slice(2).join("|") || "Module"
+          };
+        }
+        btnToggleModule.classList.toggle("active", Boolean(pendingModule));
+        renderPendingChips();
+      });
+
+      msgInput.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" && !e.shiftKey) {
+          e.preventDefault();
+          el.threadDrawerBody.querySelector("#threadReplyForm").requestSubmit();
+        }
+      });
 
       el.threadDrawerBody.querySelector("#threadReplyForm").addEventListener("submit", async (e) => {
         e.preventDefault();
         const messageBody = msgInput.value.trim();
-        const moduleRaw = moduleSelect.value;
-        let linkedTaskId = "";
-        let linkedRequirementId = "";
-        let linkedModuleTitle = "";
-        if (moduleRaw) {
-          const parts = moduleRaw.split("|");
-          linkedTaskId = parts[0] || "";
-          linkedRequirementId = parts[1] || "";
-          linkedModuleTitle = parts.slice(2).join("|") || "";
-        }
 
-        if (!messageBody && !pendingFile && !linkedRequirementId) {
-          showToast("Write a reply, upload a file, or link a module first.", "info");
+        if (!messageBody && !pendingFile && !pendingModule?.requirementId) {
+          showToast("Write a reply, attach a file, or link a module first.", "info");
           return;
         }
 
@@ -3503,9 +3611,9 @@
         if (state.selectedActorId) fd.append("authorMemberId", state.selectedActorId);
         if (messageBody) fd.append("messageBody", messageBody);
         if (pendingFile) fd.append("file", pendingFile);
-        if (linkedTaskId) fd.append("linkedTaskId", linkedTaskId);
-        if (linkedRequirementId) fd.append("linkedRequirementId", linkedRequirementId);
-        if (linkedModuleTitle) fd.append("linkedModuleTitle", linkedModuleTitle);
+        if (pendingModule?.taskId) fd.append("linkedTaskId", pendingModule.taskId);
+        if (pendingModule?.requirementId) fd.append("linkedRequirementId", pendingModule.requirementId);
+        if (pendingModule?.title) fd.append("linkedModuleTitle", pendingModule.title);
 
         try {
           const created = await apiRequest(`/api/threads/${threadRootId}/replies`, { method: "POST", body: fd });
@@ -3514,16 +3622,23 @@
           moduleSelect.value = "";
           fileInput.value = "";
           pendingFile = null;
-          renderPickedFile();
+          pendingModule = null;
+          modulePickerRow.classList.add("hidden");
+          btnToggleModule.classList.remove("active");
+          renderPendingChips();
           renderReplies();
-          repliesList.scrollTop = repliesList.scrollHeight;
+          scrollArea.scrollTop = scrollArea.scrollHeight;
           await loadTaskDetailSilently(task.id);
         } catch (err) {
-          showToast(err.message, "error");
+          if (err && err.status === 404) {
+            showToast("Thread endpoint not active yet — restart dotnet run to apply backend updates.", "error");
+          } else {
+            showToast(err.message, "error");
+          }
         }
       });
     } catch (err) {
-      el.threadDrawerBody.innerHTML = `<p class="muted-text">${escapeHtml(err.message)}</p>`;
+      el.threadDrawerBody.innerHTML = `<div class="discord-empty-note">${escapeHtml(err.message)}</div>`;
     }
   }
 

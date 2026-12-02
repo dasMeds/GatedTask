@@ -219,23 +219,45 @@ public sealed class FileUploadRequirement : TaskRequirement
 
     /// <inheritdoc />
     public override string RuleDescription =>
-        $"File upload{FormatExtensionSummary()} <= {MaxFileSizeBytes / (1024 * 1024)} MB" +
+        $"{FormatExtensionSummary()} · <= {MaxFileSizeBytes / (1024 * 1024)} MB" +
         (RequireReviewerVerification ? " + reviewer verification" : "");
+
+    private static readonly HashSet<string> DocExtensions = new(StringComparer.OrdinalIgnoreCase) { ".pdf", ".docx", ".txt", ".md" };
+    private static readonly HashSet<string> ImageExtensions = new(StringComparer.OrdinalIgnoreCase) { ".png", ".jpg", ".jpeg", ".webp", ".gif" };
+    private static readonly HashSet<string> ArchiveExtensions = new(StringComparer.OrdinalIgnoreCase) { ".zip" };
 
     private string FormatExtensionSummary()
     {
         if (AllowedExtensions.Count == 0)
         {
-            return " (any supported format)";
+            return "Files, docs, code & ZIP";
         }
 
-        if (AllowedExtensions.Count <= 4)
+        if (AllowedExtensions.Count <= 3)
         {
-            return $" ({string.Join(", ", AllowedExtensions)})";
+            return string.Join(", ", AllowedExtensions);
         }
 
-        var preview = string.Join(", ", AllowedExtensions.Take(3));
-        return $" ({AllowedExtensions.Count} formats: {preview}, +{AllowedExtensions.Count - 3} more)";
+        var hasDocs = AllowedExtensions.Any(DocExtensions.Contains);
+        var hasImages = AllowedExtensions.Any(ImageExtensions.Contains);
+        var hasZip = AllowedExtensions.Any(ArchiveExtensions.Contains);
+        var hasCode = AllowedExtensions.Any(ext =>
+            !DocExtensions.Contains(ext) && !ImageExtensions.Contains(ext) && !ArchiveExtensions.Contains(ext));
+
+        if (hasDocs && hasCode && hasZip && hasImages)
+        {
+            return "Files, docs, code & ZIP";
+        }
+
+        var categories = new List<string>();
+        if (hasDocs) categories.Add("Docs");
+        if (hasCode) categories.Add("Code");
+        if (hasZip) categories.Add("ZIP");
+        if (hasImages) categories.Add("Images");
+
+        return categories.Count > 1
+            ? $"{string.Join(", ", categories.Take(categories.Count - 1))} & {categories[^1]}"
+            : categories.FirstOrDefault() ?? "Allowed files";
     }
 
     /// <summary>Parsed normalized list of allowed file extensions.</summary>
