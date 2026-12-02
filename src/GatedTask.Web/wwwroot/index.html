@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<!-- GatedTask Simplified Shell: MS Teams-style left icon rail, square thumbnails, and ClickUp-style Workspace + Calendar views -->
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GatedTask — Student Project Workspace</title>
+  <link rel="stylesheet" href="/css/variables.css" />
+  <link rel="stylesheet" href="/css/app.css" />
+  <script src="/js/app.js" defer></script>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- MS Teams-Inspired Compact Left Icon Rail -->
+    <nav class="app-rail" aria-label="Primary Navigation">
+      <div class="rail-brand" title="GatedTask">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="18" height="18">
+            <path fill="currentColor" d="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2Zm4.53 8.03-5.25 5.25a.75.75 0 0 1-1.06 0l-2.5-2.5a.75.75 0 1 1 1.06-1.06l1.97 1.97 4.72-4.72a.75.75 0 1 1 1.06 1.06Z" />
+          </svg>
+        </span>
+      </div>
+
+      <div class="rail-nav-items" role="tablist" aria-label="Workspace views">
+        <button id="navWorkspace" class="rail-nav-btn active" type="button" data-nav="workspace" role="tab" aria-selected="true">
+          <svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true">
+            <path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2M9 5a2 2 0 0 0 2 2h2a2 2 0 0 0 2-2M9 5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2m-6 7h6m-6 4h4" />
+          </svg>
+          <span>Workspace</span>
+        </button>
+
+        <button id="navCalendar" class="rail-nav-btn" type="button" data-nav="calendar" role="tab" aria-selected="false">
+          <svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true">
+            <path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M8 2v4m8-4v4M3 10h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Z" />
+          </svg>
+          <span>Calendar</span>
+        </button>
+
+        <button id="navSpaces" class="rail-nav-btn" type="button" data-nav="spaces" role="tab" aria-selected="false">
+          <svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true">
+            <path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M4 5a1 1 0 0 1 1-1h5a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5Zm9 0a1 1 0 0 1 1-1h5a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1h-5a1 1 0 0 1-1-1V5ZM4 14a1 1 0 0 1 1-1h5a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-5Zm9 0a1 1 0 0 1 1-1h5a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1h-5a1 1 0 0 1-1-1v-5Z" />
+          </svg>
+          <span>Spaces</span>
+        </button>
+      </div>
+
+      <div class="rail-footer">
+        <button id="btnThemeToggle" class="rail-nav-btn" type="button" aria-label="Toggle color theme" title="Switch Dark / Light theme">
+          <span id="themeIcon" class="rail-theme-icon" aria-hidden="true">☾</span>
+          <span id="themeLabel">Dark</span>
+        </button>
+      </div>
+    </nav>
+
+    <!-- Main Application Column -->
+    <div class="app-main">
+      <!-- Compact Top Header -->
+      <header class="topbar">
+        <div class="topbar-left">
+          <span class="brand-title">GatedTask</span>
+
+          <div class="space-switcher" id="spaceSwitcher">
+            <button
+              id="spaceSwitcherBtn"
+              class="space-switcher-trigger"
+              type="button"
+              aria-haspopup="listbox"
+              aria-expanded="false"
+              aria-label="Select Project Space">
+              <span id="spaceSwitcherAvatar" class="space-thumb space-thumb-sm">--</span>
+              <span class="space-switcher-copy">
+                <span id="spaceSwitcherCode" class="space-switcher-code">Space</span>
+                <span id="spaceSwitcherName" class="space-switcher-name">Loading space...</span>
+              </span>
+              <span id="spaceSwitcherCount" class="space-switcher-count">0 tasks</span>
+              <span class="space-switcher-chevron" aria-hidden="true">▾</span>
+            </button>
+
+            <div id="spaceSwitcherMenu" class="space-switcher-menu hidden" role="listbox" aria-label="Project Spaces">
+              <div class="space-switcher-search-wrap">
+                <input id="spaceSearchInput" class="text-input space-switcher-search" type="search" placeholder="Search spaces..." autocomplete="off" />
+              </div>
+              <div id="spaceSwitcherList" class="space-switcher-list"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="topbar-controls">
+          <label class="control-inline">
+            <span class="control-label">Acting as</span>
+            <select id="actorSelect" class="topbar-select" aria-label="Select Active Member"></select>
+          </label>
+
+          <div class="topbar-actions">
+            <button id="btnNewGroup" class="btn btn-secondary btn-sm" type="button">+ New Space</button>
+            <button id="btnNewTask" class="btn btn-primary btn-sm" type="button">+ New Task</button>
+          </div>
+        </div>
+      </header>
+
+      <!-- Non-blocking Toast Feedback -->
+      <div id="toastBanner" class="toast hidden" role="status" aria-live="polite"></div>
+
+      <!-- VIEW 1: Workspace (Space Sidebar + Task Details & Checklist) -->
+      <div id="workspaceView" class="workspace-body">
+        <!-- Left Sidebar: Space Card, Team Roster & Task List -->
+        <aside class="sidebar">
+          <section class="rail-section space-summary">
+            <div class="space-card-header">
+              <div id="groupAvatarThumb" class="space-thumb space-thumb-md">--</div>
+              <div class="space-heading">
+                <div class="space-meta-row">
+                  <span id="groupCourseBadge" class="course-tag">--</span>
+                  <span id="groupSlug" class="repo-slug"></span>
+                </div>
+                <h2 id="groupTitle" class="group-title">Loading space...</h2>
+              </div>
+              <div class="inline-actions">
+                <button id="btnEditGroup" class="btn-ghost btn-xs" type="button">Edit</button>
+                <button id="btnDeleteGroup" class="btn-ghost btn-xs btn-danger-text" type="button">Delete</button>
+              </div>
+            </div>
+            <p id="groupDescription" class="group-desc hidden"></p>
+
+            <div class="roster-block">
+              <div class="section-top-row">
+                <h3 class="rail-heading">Team</h3>
+                <button id="btnAddMember" class="btn btn-secondary btn-xs" type="button">+ Add Member</button>
+              </div>
+              <ul id="memberList" class="member-list"></ul>
+            </div>
+          </section>
+
+          <section class="rail-section queue-section">
+            <div class="section-top-row">
+              <h3 class="rail-heading">Tasks <span id="taskCountBadge" class="count-inline">0</span></h3>
+            </div>
+
+            <div id="statusFilterBar" class="filter-tabs" role="tablist" aria-label="Filter tasks by status">
+              <button class="filter-tab active" data-status="" type="button">All</button>
+              <button class="filter-tab" data-status="Open" type="button">Open</button>
+              <button class="filter-tab" data-status="InProgress" type="button">In Progress</button>
+              <button class="filter-tab" data-status="SubmittedForReview" type="button">In Review</button>
+              <button class="filter-tab" data-status="ChangesRequested" type="button">Changes</button>
+              <button class="filter-tab" data-status="Completed" type="button">Completed</button>
+            </div>
+
+            <ul id="taskList" class="task-list"></ul>
+          </section>
+        </aside>
+
+        <!-- Main Stage: 2-Column Workspace -->
+        <main id="taskDetailPane" class="main-stage">
+          <div id="emptyDetailState" class="surface-card empty-state">
+            <h2>Select or create a task</h2>
+            <p class="muted-text">Pick a task from the left list, or click <strong>+ New Task</strong> to set up requirement-gated work.</p>
+          </div>
+
+          <div id="activeTaskContainer" class="stage-grid hidden">
+            <!-- Primary Column: Task Header, Gate Bar & Unified Checklist + Proofs -->
+            <div class="stage-primary">
+              <article class="surface-card task-header-card">
+                <div class="task-header-top">
+                  <div class="task-header-identity-row">
+                    <button id="btnInspectCover" class="task-detail-thumb hidden" type="button" title="Preview task thumbnail">
+                      <img id="taskCoverImg" src="" alt="Task thumbnail" />
+                    </button>
+                    <div class="task-identity">
+                      <div class="meta-strip">
+                        <span id="detailTaskNumber" class="task-number">#0</span>
+                        <span id="detailStatusBadge" class="status-badge">Open</span>
+                        <span id="detailPriorityBadge" class="priority-text">Medium</span>
+                        <span id="detailAssignee" class="meta-text">Unassigned</span>
+                        <span id="detailDueDate" class="meta-text hidden"></span>
+                      </div>
+                      <h1 id="detailTaskTitle" class="detail-title">Task Title</h1>
+                      <p id="detailTaskDescription" class="detail-description hidden"></p>
+                    </div>
+                  </div>
+
+                  <div class="task-utility-actions">
+                    <label class="sr-only" for="taskStatusSelect">Move stage</label>
+                    <select id="taskStatusSelect" class="status-select" title="Update workflow stage">
+                      <option value="Open">Open</option>
+                      <option value="InProgress">In Progress</option>
+                      <option value="SubmittedForReview">In Review</option>
+                      <option value="ChangesRequested">Changes Requested</option>
+                    </select>
+                    <button id="btnEditTask" class="btn btn-secondary btn-sm" type="button">Edit</button>
+                    <button id="btnDeleteTask" class="btn-ghost btn-sm btn-danger-text" type="button">Delete</button>
+                  </div>
+                </div>
+
+                <div id="taskReferenceStrip" class="task-ref-strip hidden">
+                  <span class="task-ref-label">Reference files</span>
+                  <div id="taskReferenceList" class="task-ref-list"></div>
+                </div>
+
+                <!-- Unified Completion Gate Bar -->
+                <div id="gateBanner" class="gate-bar">
+                  <div class="gate-bar-copy">
+                    <div class="gate-bar-title-row">
+                      <strong id="gateBannerTitle">Completion Gate</strong>
+                      <span id="gateCountSummary" class="gate-ratio-text">0/0 verified</span>
+                    </div>
+                    <p id="gateBannerSubtitle" class="gate-bar-sub"></p>
+                  </div>
+                  <button id="btnMarkCompleted" class="btn btn-success btn-sm gate-cta" type="button">Mark Completed</button>
+                </div>
+
+                <!-- Server-returned 409 Blocker Alert -->
+                <div id="blockerAlert" class="blocker-alert hidden" role="alert">
+                  <div class="section-top-row">
+                    <strong>Completion blocked</strong>
+                    <button id="btnDismissBlocker" class="btn-ghost btn-xs" type="button">Dismiss</button>
+                  </div>
+                  <p id="blockerAlertSummary"></p>
+                  <ul id="blockerAlertList"></ul>
+                </div>
+              </article>
+
+              <!-- Unified Checklist: Requirements + Attached Proofs + Verification -->
+              <article class="surface-card">
+                <div class="card-top-row">
+                  <div>
+                    <h2 class="section-title">Checklist &amp; Proofs</h2>
+                    <p class="section-subtitle">Attach proof and complete peer verification directly on each requirement.</p>
+                  </div>
+                  <button id="btnAddRequirement" class="btn btn-secondary btn-sm" type="button">+ Add Requirement</button>
+                </div>
+                <ul id="checklistList" class="unified-checklist"></ul>
+              </article>
+            </div>
+
+            <!-- Secondary Column: Minimal Space Progress + Connected Vertical Timeline -->
+            <aside class="stage-secondary">
+              <article class="surface-card progress-card" aria-label="Space progress overview">
+                <div class="section-top-row">
+                  <h2 class="section-title">Space Progress</h2>
+                  <span id="groupChartSummary" class="meta-text">0 tasks</span>
+                </div>
+                <div id="groupStatusChart" class="stacked-bar" role="img" aria-label="Task status distribution bar"></div>
+                <div id="groupChartLegend" class="chart-legend"></div>
+              </article>
+
+              <article class="surface-card timeline-card">
+                <div class="card-top-row">
+                  <h2 class="section-title">Activity</h2>
+                </div>
+
+                <form id="timelineNoteForm" class="timeline-note-form">
+                  <input id="timelineNoteInput" class="text-input" type="text" placeholder="Write a note..." required />
+                  <button class="btn btn-secondary btn-sm btn-nowrap" type="submit">Post Note</button>
+                </form>
+
+                <ol id="timelineList" class="timeline-rail"></ol>
+              </article>
+            </aside>
+          </div>
+        </main>
+      </div>
+
+      <!-- VIEW 2: ClickUp-Style Monthly Calendar View -->
+      <section id="calendarView" class="calendar-view hidden" aria-label="Task Calendar">
+        <div class="calendar-toolbar surface-card">
+          <div class="calendar-nav-group">
+            <button id="btnCalPrev" class="btn btn-secondary btn-sm" type="button" aria-label="Previous month">◀</button>
+            <button id="btnCalToday" class="btn btn-secondary btn-sm" type="button">Today</button>
+            <button id="btnCalNext" class="btn btn-secondary btn-sm" type="button" aria-label="Next month">▶</button>
+            <h2 id="calMonthTitle" class="calendar-month-title">Month Year</h2>
+          </div>
+
+          <div id="calStatusFilterBar" class="filter-tabs" role="tablist" aria-label="Filter calendar tasks by status">
+            <button class="filter-tab active" data-cal-status="" type="button">All</button>
+            <button class="filter-tab" data-cal-status="Open" type="button">Open</button>
+            <button class="filter-tab" data-cal-status="InProgress" type="button">In Progress</button>
+            <button class="filter-tab" data-cal-status="SubmittedForReview" type="button">In Review</button>
+            <button class="filter-tab" data-cal-status="ChangesRequested" type="button">Changes</button>
+            <button class="filter-tab" data-cal-status="Completed" type="button">Completed</button>
+          </div>
+        </div>
+
+        <div class="calendar-layout">
+          <div class="surface-card calendar-board">
+            <div class="calendar-weekdays">
+              <span>Sun</span><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span>
+            </div>
+            <div id="calendarGrid" class="calendar-grid"></div>
+          </div>
+
+          <aside class="surface-card calendar-unscheduled">
+            <div class="section-top-row" style="margin-bottom: 10px;">
+              <h3 class="section-title">Unscheduled</h3>
+              <span id="unscheduledCountBadge" class="count-inline">0</span>
+            </div>
+            <p class="muted-text" style="margin-bottom: 12px;">Tasks without a due date. Click to open, or assign a date from Edit.</p>
+            <ul id="unscheduledTaskList" class="unscheduled-list"></ul>
+          </aside>
+        </div>
+      </section>
+
+      <!-- VIEW 3: MS Teams-Style Spaces Directory -->
+      <section id="spacesView" class="spaces-view hidden" aria-label="Project Spaces Directory">
+        <div class="spaces-view-header surface-card">
+          <div>
+            <h2 class="section-title">Project Spaces</h2>
+            <p class="section-subtitle">Manage team tiles, square thumbnails, and jump straight into any Space.</p>
+          </div>
+          <button id="btnSpacesViewNew" class="btn btn-primary btn-sm" type="button">+ New Space</button>
+        </div>
+        <div id="spacesDirectoryGrid" class="spaces-grid"></div>
+      </section>
+    </div>
+  </div>
+
+  <!-- Reusable Dialog Modal -->
+  <div id="modalBackdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h2 id="modalTitle">Modal</h2>
+        <button id="btnCloseModal" class="btn-ghost btn-xs" type="button" aria-label="Close modal">Close</button>
+      </div>
+      <div id="modalBody" class="modal-body"></div>
+    </div>
+  </div>
+</body>
+</html>

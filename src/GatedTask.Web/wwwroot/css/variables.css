@@ -1,0 +1,216 @@
+/* GatedTask Contrast-Verified Theme Tokens (WCAG AA >= 4.5:1 in Light & Dark modes) */
+
+:root,
+:root[data-theme="light"] {
+  color-scheme: light;
+
+  /* Editorial Light Surfaces */
+  --bg-app: #f8f9fb;
+  --bg-surface: #ffffff;
+  --bg-elevated: #ffffff;
+  --bg-subtle: #f1f3f6;
+  --bg-hover: #f5f7fa;
+  --bg-active-row: #eef4ff;
+
+  /* Borders & Hairlines */
+  --border-default: #e2e6ec;
+  --border-subtle: #edf0f4;
+  --border-strong: #cbd2dc;
+
+  /* Typography (High-contrast neutrals) */
+  --text-primary: #111827;   /* 17.7:1 on #ffffff */
+  --text-secondary: #4b5563; /* 7.5:1 on #ffffff */
+  --text-muted: #6b7280;     /* 4.8:1 on #ffffff */
+  --text-inverse: #ffffff;
+
+  /* Primary Action Accent (#2563eb + #ffffff = 5.17:1) */
+  --accent-primary: #2563eb;
+  --accent-primary-hover: #1d4ed8;
+  --accent-primary-fg: #ffffff;
+  --accent-soft: #eff6ff;
+  --link-color: #1d4ed8;
+
+  /* Code, Indent Rainbow, Bracket Pair & Highlight Tokens */
+  --code-bg: #f6f8fa;
+  --code-gutter: #eef1f5;
+  --diff-add-bg: #dafbe1;
+  --diff-add-fg: #116329;
+  --diff-del-bg: #ffebe9;
+  --diff-del-fg: #cf222e;
+
+  --indent-0: rgba(234, 179, 8, 0.08);
+  --indent-1: rgba(34, 197, 94, 0.08);
+  --indent-2: rgba(59, 130, 246, 0.08);
+  --indent-3: rgba(168, 85, 247, 0.08);
+  --indent-line: rgba(100, 116, 139, 0.2);
+
+  --brk-0: #b45309;
+  --brk-1: #7c3aed;
+  --brk-2: #0284c7;
+  --brk-3: #15803d;
+  --brk-match-bg: rgba(37, 99, 235, 0.16);
+
+  --hl-yellow-bg: #fef08a;
+  --hl-green-bg: #bbf7d0;
+  --hl-blue-bg: #bfdbfe;
+  --hl-pink-bg: #fbcfe8;
+  --hl-fg: #111827;
+
+  /* Semantic Status & Progress Tokens */
+  --status-open-bg: #ecfdf3;
+  --status-open-fg: #156235;
+  --status-open-dot: #16a34a;
+
+  --status-progress-bg: #eff6ff;
+  --status-progress-fg: #1e40af;
+  --status-progress-dot: #2563eb;
+
+  --status-review-bg: #fef9c3;
+  --status-review-fg: #854d0e;
+  --status-review-dot: #ca8a04;
+
+  --status-changes-bg: #fef2f2;
+  --status-changes-fg: #b91c1c;
+  --status-changes-dot: #dc2626;
+
+  --status-completed-bg: #f3e8ff;
+  --status-completed-fg: #6b21a8;
+  --status-completed-dot: #7c3aed;
+
+  /* Completion Gate & Destructive Tokens */
+  --success-bg: #15803d;     /* 5.02:1 with #ffffff */
+  --success-hover: #166534;
+  --success-soft: #f0fdf4;
+  --success-border: #bbf7d0;
+
+  --locked-bg: #fffbeb;
+  --locked-border: #fde68a;
+  --locked-fg: #92400e;
+
+  --danger-fg: #b91c1c;
+  --danger-soft: #fef2f2;
+  --danger-border: #fecaca;
+  --danger-tinted-bg: #fef2f2;
+  --danger-tinted-hover: #fee2e2;
+  --danger-tinted-border: #fca5a5;
+
+  /* Workspace Background Scrim & Frosted Surface Tokens */
+  --workspace-scrim: rgba(248, 249, 251, 0.72);
+  --bg-surface-frosted: rgba(255, 255, 255, 0.88);
+  --bg-topbar-frosted: rgba(255, 255, 255, 0.86);
+
+  /* Layout Tokens */
+  --rail-width: 72px;
+  --topbar-height: 52px;
+  --sidebar-width: 312px;
+  --right-rail-width: 344px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --shadow-sm: 0 1px 2px rgba(17, 24, 39, 0.04);
+  --shadow-modal: 0 20px 45px rgba(17, 24, 39, 0.16);
+
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* Grounded Editorial Dark Surfaces (no neon glow) */
+  --bg-app: #111317;
+  --bg-surface: #181b21;
+  --bg-elevated: #20242c;
+  --bg-subtle: #232832;
+  --bg-hover: #1f242d;
+  --bg-active-row: #1f293d;
+
+  /* Borders & Hairlines */
+  --border-default: #2b313c;
+  --border-subtle: #232832;
+  --border-strong: #3a4252;
+
+  /* Typography */
+  --text-primary: #f3f4f6;   /* 14.9:1 on #181b21 */
+  --text-secondary: #a1a9b8; /* 6.8:1 on #181b21 */
+  --text-muted: #8b94a5;     /* 5.1:1 on #181b21 */
+  --text-inverse: #ffffff;
+
+  /* Primary Action Accent (#2563eb + #ffffff = 5.17:1) */
+  --accent-primary: #2563eb;
+  --accent-primary-hover: #3b82f6;
+  --accent-primary-fg: #ffffff;
+  --accent-soft: rgba(37, 99, 235, 0.18);
+  --link-color: #60a5fa;
+
+  /* Code, Indent Rainbow, Bracket Pair & Highlight Tokens */
+  --code-bg: #0f1217;
+  --code-gutter: #161a22;
+  --diff-add-bg: rgba(22, 163, 74, 0.2);
+  --diff-add-fg: #86efac;
+  --diff-del-bg: rgba(220, 38, 38, 0.22);
+  --diff-del-fg: #fca5a5;
+
+  --indent-0: rgba(250, 204, 21, 0.06);
+  --indent-1: rgba(74, 222, 128, 0.06);
+  --indent-2: rgba(96, 165, 250, 0.06);
+  --indent-3: rgba(192, 132, 252, 0.06);
+  --indent-line: rgba(148, 163, 184, 0.16);
+
+  --brk-0: #fbbf24;
+  --brk-1: #c084fc;
+  --brk-2: #38bdf8;
+  --brk-3: #4ade80;
+  --brk-match-bg: rgba(96, 165, 250, 0.24);
+
+  --hl-yellow-bg: rgba(250, 204, 21, 0.34);
+  --hl-green-bg: rgba(74, 222, 128, 0.3);
+  --hl-blue-bg: rgba(96, 165, 250, 0.32);
+  --hl-pink-bg: rgba(244, 114, 182, 0.32);
+  --hl-fg: #f9fafb;
+
+  /* Semantic Status & Progress Tokens */
+  --status-open-bg: rgba(22, 163, 74, 0.18);
+  --status-open-fg: #86efac;
+  --status-open-dot: #22c55e;
+
+  --status-progress-bg: rgba(37, 99, 235, 0.22);
+  --status-progress-fg: #93c5fd;
+  --status-progress-dot: #60a5fa;
+
+  --status-review-bg: rgba(202, 138, 4, 0.2);
+  --status-review-fg: #fde047;
+  --status-review-dot: #eab308;
+
+  --status-changes-bg: rgba(220, 38, 38, 0.2);
+  --status-changes-fg: #fca5a5;
+  --status-changes-dot: #ef4444;
+
+  --status-completed-bg: rgba(124, 58, 237, 0.22);
+  --status-completed-fg: #d8b4fe;
+  --status-completed-dot: #a855f7;
+
+  /* Completion Gate & Destructive Tokens */
+  --success-bg: #15803d;
+  --success-hover: #16a34a;
+  --success-soft: rgba(21, 128, 61, 0.14);
+  --success-border: rgba(34, 197, 94, 0.34);
+
+  --locked-bg: rgba(202, 138, 4, 0.12);
+  --locked-border: rgba(234, 179, 8, 0.32);
+  --locked-fg: #fde047;
+
+  --danger-fg: #fca5a5;
+  --danger-soft: rgba(220, 38, 38, 0.15);
+  --danger-border: rgba(239, 68, 68, 0.35);
+  --danger-tinted-bg: rgba(220, 38, 38, 0.14);
+  --danger-tinted-hover: rgba(220, 38, 38, 0.24);
+  --danger-tinted-border: rgba(248, 113, 113, 0.36);
+
+  /* Workspace Background Scrim & Frosted Surface Tokens */
+  --workspace-scrim: rgba(17, 19, 23, 0.74);
+  --bg-surface-frosted: rgba(24, 27, 33, 0.88);
+  --bg-topbar-frosted: rgba(24, 27, 33, 0.86);
+
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.28);
+  --shadow-modal: 0 20px 50px rgba(0, 0, 0, 0.55);
+}

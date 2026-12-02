@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/GatedTask.Core/GatedTask.Core.csproj" />
+    <Project Path="src/GatedTask.Infrastructure/GatedTask.Infrastructure.csproj" />
+    <Project Path="src/GatedTask.Web/GatedTask.Web.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/GatedTask.Tests/GatedTask.Tests.csproj" />
+  </Folder>
+</Solution>
