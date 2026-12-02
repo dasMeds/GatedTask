@@ -1,97 +1,135 @@
-# GatedTask — Requirement-Gated Task & Proof-of-Completion Tracker
+# GatedTask
 
-**GatedTask** is a GitHub-inspired `.NET 11` (`net11.0`) web application built for student and engineering project groups. Every task carries an explicit checklist of polymorphic proof requirements (`File`, `Link`, `TextNote`, `Approval`), and the system **blocks completion (`HTTP 409 Conflict`)** until every mandatory requirement is satisfied and verified.
-
----
-
-## Quick Start
-
-### Prerequisites
-- [.NET 11 SDK](https://dotnet.microsoft.com/) (`11.0.100` or newer)
-
-### Build, Test, and Run
-```powershell
-# 1. Restore, build, and run all automated xUnit tests
-dotnet test GatedTask.slnx
-
-# 2. Run the ASP.NET Core web application
-dotnet run --project src/GatedTask.Web/GatedTask.Web.csproj
-```
-Once running, open the displayed local URL (e.g., `http://localhost:5000` or `https://localhost:5001`). On first launch, `DbInitializer` automatically creates `src/GatedTask.Web/data/GatedTask.db` (or relative `data/GatedTask.db`) and seeds demo groups, tasks, proof files, and timeline events.
+**GatedTask** is a `.NET 11` (`net11.0`) Clean Architecture task-tracking and proof-verification platform built around server-enforced completion gates. Tasks define polymorphic requirement checklists (`File`, `Link`, `TextNote`, `Approval`), and state transitions to `Completed` are blocked at both the domain and database-transaction boundary (`HTTP 409 Conflict`) until every mandatory requirement passes evaluation.
 
 ---
 
-## Solution Structure
+## Tech Stack
+
+| Layer | Technology / Implementation |
+|---|---|
+| Runtime & Web Host | `.NET 11` (`net11.0`), ASP.NET Core Minimal APIs, static SPA shell |
+| Domain Core | Zero-dependency C# models, polymorphic `TaskRequirement` hierarchy, `TaskCompletionGate`, `CodeLanguageDetector` |
+| Persistence | SQLite via `Microsoft.Data.Sqlite` (`11.0.0`), `PRAGMA foreign_keys = ON`, WAL mode, `IsolationLevel.Serializable` transactions |
+| Document & Archive Inspection | `DocumentFormat.OpenXml` (`3.5.1`) for `.docx`, `UglyToad.PdfPig` (`1.7.0-custom-5`) for `.pdf`, `System.IO.Compression.ZipArchive` (read-only) for `.zip` |
+| Frontend | Framework-free ES modules/IIFE JS (`wwwroot/js/app.js`), modular CSS design tokens (`wwwroot/css/variables.css`, `wwwroot/css/app.css`), semantic HTML (`wwwroot/index.html`) |
+| Testing | xUnit (`2.7.0`) covering domain gate invariants, polymorphic evaluation, archive/document extractors, and SQLite restart persistence |
+
+---
+
+## Solution Layout
 
 ```text
 GatedTask/
 ├── GatedTask.slnx
-├── .gitignore
-├── README.md
-├── ROLES.md
 ├── database/
-│   └── schema.sql                  # Normalized SQLite DDL + portability notes
-├── docs/
-│   └── project-report.md           # Academic report + PDF export instructions
+│   └── schema.sql                      # Canonical SQLite DDL (8 tables + indexes)
 ├── src/
-│   ├── GatedTask.Core/             # Domain models, enums, interfaces, TaskCompletionGate
-│   ├── GatedTask.Infrastructure/   # SQLite AppDbContext, DbInitializer, EfTaskRepository, LocalProofStorage
-│   └── GatedTask.Web/              # REST API, global exception middleware, wwwroot UI
+│   ├── GatedTask.Core/
+│   │   ├── Enums/                      # TaskLifecycleStatus, RequirementKind, ProofArtifactType, ProofVerificationStatus, TimelineEventType
+│   │   ├── Interfaces/                 # IGatedTaskRepository, IProofStorage, ITaskCompletionGate, domain exceptions
+│   │   ├── Models/                     # ProjectGroup, GroupMember, GroupTask, TaskRequirement+, ProofSubmission, ProofAnnotation, TaskAttachment, TimelineEvent
+│   │   └── Services/                   # TaskCompletionGate, CodeLanguageDetector
+│   ├── GatedTask.Infrastructure/
+│   │   ├── Persistence/                # AppDbContext, DbInitializer, EfTaskRepository
+│   │   └── Storage/                    # LocalProofStorage, DocxPreviewExtractor, PdfPreviewExtractor, ZipArchiveInspector
+│   └── GatedTask.Web/
+│       ├── Program.cs                  # Minimal API endpoints, DTO mapping, exception middleware
+│       ├── appsettings.json            # Connection string, DB provider, storage path, seed toggle
+│       └── wwwroot/                    # index.html, css/{variables,app}.css, js/app.js
 └── tests/
-    └── GatedTask.Tests/            # Polymorphic requirement & SQLite persistence tests
+    └── GatedTask.Tests/                # PolymorphicRequirementTests, TaskCompletionGateTests
 ```
 
 ---
 
-## Architecture & Defense Guide
+## Architecture & Core Invariants
 
-### 1. OOP Design (`GatedTask.Core`)
-- **Encapsulation:** Every domain entity (`ProjectGroup`, `GroupMember`, `GroupTask`, `ProofSubmission`, `TimelineEvent`) protects its state with `private set` properties, validated constructors, and explicit mutation methods (`UpdateDetails`, `TransitionStatus`, `Verify`, `Reject`).
-- **Inheritance & Polymorphism:** `TaskRequirement` is an `abstract` base class declaring `EvaluateCompletion(...)`. Four concrete subclasses override it:
-  - `FileUploadRequirement`: checks non-empty file, allowed extensions, max size, and optional reviewer verification.
-  - `LinkProofRequirement`: checks valid HTTP/HTTPS URI and optional host prefix (e.g. `github.com`).
-  - `TextNoteRequirement`: checks minimum non-whitespace character length.
-  - `ReviewerSignOffRequirement`: checks distinct verified sign-offs and optional `Reviewer`/`Lead` role authority.
-- **Gate Service (`TaskCompletionGate`):** Evaluates all requirements polymorphically and outputs `CanComplete`, `ProgressPercentage`, and `Blockers`.
+### 1. Domain Model & Completion Gate (`GatedTask.Core`)
+- **Encapsulated State:** Domain aggregates (`ProjectGroup`, `GroupTask`, `TaskRequirement`, `ProofSubmission`, `ProofAnnotation`, `TaskAttachment`, `TimelineEvent`) expose read-only collections and `private set` properties, mutating only through validated constructors and domain methods (`TransitionStatus`, `Verify`, `Reject`, `UpdateProof`, `UpdateBackgroundPhoto`).
+- **Polymorphic Evaluation (`TaskRequirement`):** `EvaluateCompletion(...)` is overridden by four concrete requirement types stored via Table-Per-Hierarchy (TPH) in `TaskRequirements`:
+  - `FileUploadRequirement`: Enforces `AllowedExtensions`, `MaxFileSizeBytes`, non-empty stored file metadata (or valid linked/code artifacts), and optional `RequireReviewerVerification`.
+  - `LinkProofRequirement`: Validates absolute `http`/`https` URIs and optional `RequiredHostPrefix` matching.
+  - `TextNoteRequirement`: Validates `MinimumCharacterCount` over non-whitespace characters (or valid code snippets).
+  - `ReviewerSignOffRequirement`: Enforces distinct verified sign-offs (`RequiredApprovals`) and optional role authority (`Reviewer` or `Lead`).
+- **Gate Enforcement (`TaskCompletionGate` & `EfTaskRepository`):** Evaluating `Completed` runs inside `IsolationLevel.Serializable`. Unmet mandatory gates reject the transition, persist a `CompletionBlocked` audit record in `TimelineEvents`, and return `HTTP 409 Conflict` with per-requirement blocker diagnostics.
 
-### 2. Database Persistence Across Restarts (`GatedTask.Infrastructure`)
-- Uses **SQLite** via `Microsoft.Data.Sqlite` (`AppDbContext` + `EfTaskRepository` + `DbInitializer`) with `PRAGMA foreign_keys = ON` and WAL journaling.
-- Configuration lives in `src/GatedTask.Web/appsettings.json` (`ConnectionStrings:DefaultConnection`, `Database:Provider`, `Storage:ProofRootPath`).
-- All multi-table writes (such as creating a task with initial requirements or completing a task + logging its audit event) run inside `AppDbContext.ExecuteInTransactionAsync(...)` with `IsolationLevel.Serializable`.
-- Switching to SQL Server, PostgreSQL, or MySQL only requires updating the provider/driver and mapping the column types noted in `database/schema.sql`.
+### 2. Persistence & Schema (`GatedTask.Infrastructure`)
+`DbInitializer` creates and migrates eight normalized SQLite tables idempotently on startup (`database/schema.sql`):
+- `ProjectGroups` (includes `BackgroundPhoto` storing space thumbnail keys)
+- `GroupMembers`
+- `GroupTasks`
+- `TaskRequirements` (ordered newest-first by `CreatedAtUtc DESC, OrderIndex DESC`)
+- `ProofSubmissions` (tracks `ArtifactType`, `CodeLanguage`, `PreviousTextContent` for diffs, and verification state)
+- `TaskAttachments` (starter reference files and optional singleton `cover` thumbnails per task)
+- `ProofAnnotations` (persisted text highlights and anchored comments on PDFs, DOCX files, and proofs)
+- `TimelineEvents`
 
-### 3. System Reliability & Edge Cases
-- **HTTP Status Mapping:** Global middleware in `Program.cs` catches:
-  - `DomainValidationException` → `400 Bad Request`
-  - `ResourceNotFoundException` → `404 Not Found`
-  - `TaskCompletionBlockedException` → `409 Conflict` with `{ code: "COMPLETION_BLOCKED", blockers: [...] }`
-  - Unexpected exceptions → `500 Internal Server Error` logged with `ILogger` without leaking stack traces.
-- **File Safety (`LocalProofStorage`):** Sanitizes filenames, blocks path-traversal attacks, enforces hard byte limits, removes partial files on error, and returns `404` cleanly if a referenced file is missing on disk.
-- **Blocked Audit Trail:** Failed attempts to complete a gated task record a `CompletionBlocked` event in `TimelineEvents` so reviewers can audit when and why completion was denied.
+#### Configuration (`src/GatedTask.Web/appsettings.json`)
+```json
+{
+  "ConnectionStrings": {
+    "DefaultConnection": "Data Source=data/GatedTask.db"
+  },
+  "Database": {
+    "Provider": "Sqlite",
+    "SeedDemoData": true
+  },
+  "Storage": {
+    "ProofRootPath": "data/uploads"
+  }
+}
+```
+
+### 3. Inline Proof & Artifact Inspection
+- **Storage Isolation (`LocalProofStorage`):** Sanitizes uploaded filenames, blocks path traversal outside `ProofRootPath`, enforces configurable per-requirement bounds up to a `25 MB` hard cap, and cleans up partial/orphaned files on rollback or deletion.
+- **Zero-Extract Inspection:**
+  - **Code & Text Files / Snippets:** Automatic extension + content language detection (`CodeLanguageDetector`), client-side formatting, Indent Rainbow depth guides, Bracket Pair Colorization with partner hover, line-number/wrap toggles, and revision line diffing.
+  - **`.zip` Archives (`ZipArchiveInspector`):** Opened read-only via `ZipArchive` to return hierarchical directory/file trees (`path`, `isDirectory`, `sizeBytes`, `depth`) and stream individual entries on demand without extracting to disk.
+  - **`.docx` & `.pdf` Documents:** Structured text extraction (`DocxPreviewExtractor` / `PdfPreviewExtractor`) enabling color-swatched text highlights and anchored comments persisted in `ProofAnnotations`.
+
+### 4. Global Error Handling Contract
+Exceptions thrown from domain or infrastructure boundaries map deterministically in `Program.cs`:
+- `DomainValidationException` → `400 Bad Request` (`{ code: "VALIDATION_ERROR", error }`)
+- `ResourceNotFoundException` → `404 Not Found` (`{ code: "NOT_FOUND", error }`)
+- `TaskCompletionBlockedException` → `409 Conflict` (`{ code: "COMPLETION_BLOCKED", error, blockers }`)
+- Unhandled exceptions → `500 Internal Server Error` (`{ code: "INTERNAL_ERROR", error }`) with structured `ILogger` logging.
 
 ---
 
-## REST API Overview
+## REST API Reference
 
-| Area | Endpoints |
+| Resource | Endpoints |
 |---|---|
 | Health | `GET /api/health` |
-| Groups | `GET /api/groups`, `GET /api/groups/{id}`, `POST /api/groups`, `PUT /api/groups/{id}`, `DELETE /api/groups/{id}` |
-| Members | `POST /api/groups/{id}/members`, `DELETE /api/groups/{id}/members/{memberId}` |
-| Tasks & Gate | `GET /api/groups/{id}/tasks?status=...`, `POST /api/groups/{id}/tasks`, `GET/PUT/DELETE /api/tasks/{id}`, `POST /api/tasks/{id}/status` |
-| Requirements | `POST /api/tasks/{id}/requirements`, `PUT /api/tasks/{id}/requirements/{reqId}`, `DELETE /api/tasks/{id}/requirements/{reqId}` |
-| Proofs | `POST /api/tasks/{id}/submissions/{file|link|text|approval}`, `POST .../verify`, `POST .../reject`, `DELETE ...`, `GET /api/submissions/{id}/download` |
-| Timeline | `GET /api/tasks/{id}/timeline`, `POST /api/tasks/{id}/timeline` |
+| Spaces (Groups) | `GET /api/groups`, `GET /api/groups/{groupId}`, `POST /api/groups`, `PUT/PATCH /api/groups/{groupId}`, `DELETE /api/groups/{groupId}` |
+| Space Thumbnails | `GET/POST/PUT/DELETE /api/groups/{groupId}/thumbnail`, `GET/POST/PUT/DELETE /api/groups/{groupId}/background` |
+| Members | `POST /api/groups/{groupId}/members`, `DELETE /api/groups/{groupId}/members/{memberId}` |
+| Tasks & Gate | `GET /api/groups/{groupId}/tasks?status=...`, `POST /api/groups/{groupId}/tasks`, `GET/PUT/PATCH/DELETE /api/tasks/{taskId}`, `POST/PUT/PATCH /api/tasks/{taskId}/status` |
+| Task Attachments | `GET/POST/PUT /api/tasks/{taskId}/attachments`, `GET /api/tasks/{taskId}/attachments/{attId}/content`, `GET .../inspect`, `DELETE .../{attId}` |
+| Requirements | `POST /api/tasks/{taskId}/requirements`, `PUT /api/tasks/{taskId}/requirements/{reqId}`, `DELETE /api/tasks/{taskId}/requirements/{reqId}` |
+| Proof Submissions | `POST /api/tasks/{taskId}/submissions/{file\|link\|code\|text\|approval}`, `PUT/PATCH /api/tasks/{taskId}/submissions/{subId}`, `POST .../verify`, `POST .../reject`, `DELETE .../{subId}` |
+| Proof Inspection | `GET /api/proofs/{subId}/inspect`, `GET /api/proofs/{subId}/content`, `GET /api/proofs/{subId}/zip-entry?path=...`, `GET /api/proofs/{subId}/zip-entry/content?path=...`, `GET /api/submissions/{subId}/download` |
+| Proof Annotations | `GET/POST /api/proofs/{subId}/annotations`, `DELETE /api/proofs/{subId}/annotations/{annId}` |
+| Timeline | `GET/POST /api/tasks/{taskId}/timeline` |
 
 ---
 
-## Common Oral Defense Q&A
+## Build, Test, and Run
 
-1. **Q: Why use an abstract `TaskRequirement` class instead of a single class with a `switch` statement?**  
-   *A:* Polymorphism enforces Open/Closed design—each requirement subclass encapsulates its own validation fields (`AllowedExtensions`, `RequiredHostPrefix`, `MinimumCharacterCount`, `RequiredApprovals`) and `EvaluateCompletion()` logic. `TaskCompletionGate` evaluates all requirements uniformly without `if/else` branching.
-2. **Q: How do you guarantee a task cannot be marked `Completed` by bypassing the frontend?**  
-   *A:* Gate enforcement happens both in the `GroupTask.TransitionStatus(...)` domain method and inside `EfTaskRepository.TransitionTaskStatusAsync(...)` on the server. Calling `POST /api/tasks/{id}/status` directly with `Completed` when mandatory proofs are missing returns `409 Conflict` and leaves the database untouched.
-3. **Q: How is data preserved if the application restarts or crashes mid-operation?**  
-   *A:* State is persisted to `data/GatedTask.db` (SQLite with `WAL` mode and `PRAGMA foreign_keys = ON`) inside serializable transactions that commit all changes together or roll back atomically.
-4. **Q: What happens if a proof file on disk is deleted manually?**  
-   *A:* `LocalProofStorage.OpenReadAsync` detects the missing file, logs a warning, and throws `ResourceNotFoundException`, which the global middleware turns into a clean `404 Not Found` JSON error instead of an unhandled server crash.
+### Prerequisites
+- [.NET 11 SDK](https://dotnet.microsoft.com/) (`11.0.100` or later)
+
+### Commands
+```powershell
+# Restore, build, and execute all xUnit tests
+dotnet test GatedTask.slnx
+
+# Run the ASP.NET Core web host
+dotnet run --project src/GatedTask.Web/GatedTask.Web.csproj
+```
+
+To bind an explicit local URL or override storage paths cleanly via CLI arguments:
+```powershell
+dotnet run --project src/GatedTask.Web --urls http://localhost:5050
+```
