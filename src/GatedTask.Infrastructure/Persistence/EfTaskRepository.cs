@@ -760,6 +760,11 @@ public sealed class EfTaskRepository : IGatedTaskRepository
     {
         var affected = await _db.ExecuteInTransactionAsync(async (conn, tx) =>
         {
+            await using var delRepliesCmd = AppDbContext.CreateCommand(conn, tx,
+                "DELETE FROM CommentThreadReplies WHERE ThreadRootId = @RootId;",
+                ("@RootId", annotationId.ToString()));
+            await delRepliesCmd.ExecuteNonQueryAsync(cancellationToken);
+
             await using var cmd = AppDbContext.CreateCommand(conn, tx,
                 "DELETE FROM ProofAnnotations WHERE Id = @Id AND SubmissionId = @SubmissionId;",
                 ("@Id", annotationId.ToString()),
@@ -771,6 +776,139 @@ public sealed class EfTaskRepository : IGatedTaskRepository
         {
             throw new ResourceNotFoundException($"Annotation '{annotationId}' was not found.");
         }
+    }
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<CommentThreadReply>> GetThreadRepliesAsync(Guid threadRootId, CancellationToken cancellationToken = default)
+    {
+        await using var conn = await _db.OpenConnectionAsync(cancellationToken);
+        var items = new List<CommentThreadReply>();
+        await using var cmd = AppDbContext.CreateCommand(conn, null,
+            """
+            SELECT Id, ThreadRootId, ThreadKind, TaskId, SubmissionId, AuthorMemberId, AuthorName,
+                   MessageBody, AttachmentFileName, AttachmentStoredPath, AttachmentContentType,
+                   AttachmentSizeBytes, CodeLanguage, LinkedTaskId, LinkedRequirementId,
+                   LinkedModuleTitle, CreatedAtUtc
+            FROM CommentThreadReplies
+            WHERE ThreadRootId = @ThreadRootId
+            ORDER BY CreatedAtUtc ASC;
+            """,
+            ("@ThreadRootId", threadRootId.ToString()));
+
+        await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            items.Add(MapThreadReply(reader));
+        }
+
+        return items;
+    }
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyDictionary<Guid, int>> GetThreadReplyCountsByTaskAsync(Guid taskId, CancellationToken cancellationToken = default)
+    {
+        await using var conn = await _db.OpenConnectionAsync(cancellationToken);
+        var counts = new Dictionary<Guid, int>();
+        await using var cmd = AppDbContext.CreateCommand(conn, null,
+            """
+            SELECT ThreadRootId, COUNT(*) AS ReplyCount
+            FROM CommentThreadReplies
+            WHERE TaskId = @TaskId
+            GROUP BY ThreadRootId;
+            """,
+            ("@TaskId", taskId.ToString()));
+
+        await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            if (Guid.TryParse(reader.GetString(0), out var rootId))
+            {
+                counts[rootId] = reader.GetInt32(1);
+            }
+        }
+
+        return counts;
+    }
+
+    /// <inheritdoc />
+    public async Task<CommentThreadReply?> GetThreadReplyByIdAsync(Guid replyId, CancellationToken cancellationToken = default)
+    {
+        await using var conn = await _db.OpenConnectionAsync(cancellationToken);
+        await using var cmd = AppDbContext.CreateCommand(conn, null,
+            """
+            SELECT Id, ThreadRootId, ThreadKind, TaskId, SubmissionId, AuthorMemberId, AuthorName,
+                   MessageBody, AttachmentFileName, AttachmentStoredPath, AttachmentContentType,
+                   AttachmentSizeBytes, CodeLanguage, LinkedTaskId, LinkedRequirementId,
+                   LinkedModuleTitle, CreatedAtUtc
+            FROM CommentThreadReplies
+            WHERE Id = @Id
+            LIMIT 1;
+            """,
+            ("@Id", replyId.ToString()));
+
+        await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
+        return await reader.ReadAsync(cancellationToken) ? MapThreadReply(reader) : null;
+    }
+
+    /// <inheritdoc />
+    public async Task<CommentThreadReply> AddThreadReplyAsync(CommentThreadReply reply, TimelineEvent auditEvent, CancellationToken cancellationToken = default)
+    {
+        await _db.ExecuteInTransactionAsync(async (conn, tx) =>
+        {
+            await using var cmd = AppDbContext.CreateCommand(conn, tx,
+                """
+                INSERT INTO CommentThreadReplies (
+                    Id, ThreadRootId, ThreadKind, TaskId, SubmissionId, AuthorMemberId, AuthorName,
+                    MessageBody, AttachmentFileName, AttachmentStoredPath, AttachmentContentType,
+                    AttachmentSizeBytes, CodeLanguage, LinkedTaskId, LinkedRequirementId,
+                    LinkedModuleTitle, CreatedAtUtc)
+                VALUES (
+                    @Id, @ThreadRootId, @ThreadKind, @TaskId, @SubmissionId, @AuthorMemberId, @AuthorName,
+                    @MessageBody, @AttachmentFileName, @AttachmentStoredPath, @AttachmentContentType,
+                    @AttachmentSizeBytes, @CodeLanguage, @LinkedTaskId, @LinkedRequirementId,
+                    @LinkedModuleTitle, @CreatedAtUtc);
+                """,
+                ("@Id", reply.Id.ToString()),
+                ("@ThreadRootId", reply.ThreadRootId.ToString()),
+                ("@ThreadKind", reply.ThreadKind),
+                ("@TaskId", reply.TaskId.ToString()),
+                ("@SubmissionId", reply.SubmissionId?.ToString()),
+                ("@AuthorMemberId", reply.AuthorMemberId?.ToString()),
+                ("@AuthorName", reply.AuthorName),
+                ("@MessageBody", reply.MessageBody),
+                ("@AttachmentFileName", reply.AttachmentFileName),
+                ("@AttachmentStoredPath", reply.AttachmentStoredPath),
+                ("@AttachmentContentType", reply.AttachmentContentType),
+                ("@AttachmentSizeBytes", reply.AttachmentSizeBytes),
+                ("@CodeLanguage", reply.CodeLanguage),
+                ("@LinkedTaskId", reply.LinkedTaskId?.ToString()),
+                ("@LinkedRequirementId", reply.LinkedRequirementId?.ToString()),
+                ("@LinkedModuleTitle", reply.LinkedModuleTitle),
+                ("@CreatedAtUtc", FormatDate(reply.CreatedAtUtc)));
+            await cmd.ExecuteNonQueryAsync(cancellationToken);
+
+            await TouchTaskTimestampInternalAsync(conn, tx, reply.TaskId, DateTime.UtcNow, cancellationToken);
+            await InsertTimelineEventInternalAsync(conn, tx, auditEvent, cancellationToken);
+        }, cancellationToken);
+
+        return reply;
+    }
+
+    /// <inheritdoc />
+    public async Task<string?> DeleteThreadReplyAsync(Guid replyId, CancellationToken cancellationToken = default)
+    {
+        var existing = await GetThreadReplyByIdAsync(replyId, cancellationToken)
+            ?? throw new ResourceNotFoundException($"Thread reply '{replyId}' was not found.");
+
+        await _db.ExecuteInTransactionAsync(async (conn, tx) =>
+        {
+            await using var cmd = AppDbContext.CreateCommand(conn, tx,
+                "DELETE FROM CommentThreadReplies WHERE Id = @Id;",
+                ("@Id", replyId.ToString()));
+            await cmd.ExecuteNonQueryAsync(cancellationToken);
+        }, cancellationToken);
+
+        return existing.AttachmentStoredPath;
     }
 
     /// <inheritdoc />
@@ -1464,6 +1602,25 @@ public sealed class EfTaskRepository : IGatedTaskRepository
         GetNullableInt(r, "StartOffset"),
         GetNullableInt(r, "EndOffset"),
         GetNullableString(r, "CommentBody"),
+        ParseDate(r.GetString(r.GetOrdinal("CreatedAtUtc"))));
+
+    private static CommentThreadReply MapThreadReply(SqliteDataReader r) => new(
+        Guid.Parse(r.GetString(r.GetOrdinal("Id"))),
+        Guid.Parse(r.GetString(r.GetOrdinal("ThreadRootId"))),
+        r.GetString(r.GetOrdinal("ThreadKind")),
+        Guid.Parse(r.GetString(r.GetOrdinal("TaskId"))),
+        GetNullableGuid(r, "SubmissionId"),
+        GetNullableGuid(r, "AuthorMemberId"),
+        r.GetString(r.GetOrdinal("AuthorName")),
+        GetNullableString(r, "MessageBody"),
+        GetNullableString(r, "AttachmentFileName"),
+        GetNullableString(r, "AttachmentStoredPath"),
+        GetNullableString(r, "AttachmentContentType"),
+        GetNullableLong(r, "AttachmentSizeBytes"),
+        GetNullableString(r, "CodeLanguage"),
+        GetNullableGuid(r, "LinkedTaskId"),
+        GetNullableGuid(r, "LinkedRequirementId"),
+        GetNullableString(r, "LinkedModuleTitle"),
         ParseDate(r.GetString(r.GetOrdinal("CreatedAtUtc"))));
 
     private static TaskAttachment MapTaskAttachment(SqliteDataReader r) => new(

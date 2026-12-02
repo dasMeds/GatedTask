@@ -219,8 +219,24 @@ public sealed class FileUploadRequirement : TaskRequirement
 
     /// <inheritdoc />
     public override string RuleDescription =>
-        $"File upload{(string.IsNullOrEmpty(AllowedExtensionsCsv) ? "" : $" ({AllowedExtensionsCsv})")} <= {MaxFileSizeBytes / (1024 * 1024)} MB" +
+        $"File upload{FormatExtensionSummary()} <= {MaxFileSizeBytes / (1024 * 1024)} MB" +
         (RequireReviewerVerification ? " + reviewer verification" : "");
+
+    private string FormatExtensionSummary()
+    {
+        if (AllowedExtensions.Count == 0)
+        {
+            return " (any supported format)";
+        }
+
+        if (AllowedExtensions.Count <= 4)
+        {
+            return $" ({string.Join(", ", AllowedExtensions)})";
+        }
+
+        var preview = string.Join(", ", AllowedExtensions.Take(3));
+        return $" ({AllowedExtensions.Count} formats: {preview}, +{AllowedExtensions.Count - 3} more)";
+    }
 
     /// <summary>Parsed normalized list of allowed file extensions.</summary>
     public IReadOnlyList<string> AllowedExtensions { get; }

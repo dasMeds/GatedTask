@@ -143,7 +143,16 @@
     modalBackdrop: document.getElementById("modalBackdrop"),
     modalDialog: document.querySelector(".modal-dialog"),
     modalTitle: document.getElementById("modalTitle"),
-    modalBody: document.getElementById("modalBody")
+    modalBody: document.getElementById("modalBody"),
+    threadDrawerBackdrop: document.getElementById("threadDrawerBackdrop"),
+    threadDrawerTitle: document.getElementById("threadDrawerTitle"),
+    threadDrawerSubtitle: document.getElementById("threadDrawerSubtitle"),
+    threadDrawerBody: document.getElementById("threadDrawerBody"),
+    btnCloseThreadDrawer: document.getElementById("btnCloseThreadDrawer"),
+    inlinePreviewBackdrop: document.getElementById("inlinePreviewBackdrop"),
+    inlinePreviewTitle: document.getElementById("inlinePreviewTitle"),
+    inlinePreviewBody: document.getElementById("inlinePreviewBody"),
+    btnCloseInlinePreview: document.getElementById("btnCloseInlinePreview")
   };
 
   // --- MS Teams-Style Space Tile Palette & Theme Persistence ---
@@ -827,6 +836,39 @@
     el.modalBody.innerHTML = "";
   }
 
+  function closeThreadDrawer() {
+    el.threadDrawerBackdrop.classList.add("hidden");
+    el.threadDrawerBody.innerHTML = "";
+  }
+
+  function closeInlinePreview() {
+    el.inlinePreviewBackdrop.classList.add("hidden");
+    el.inlinePreviewBody.innerHTML = "";
+  }
+
+  /** Navigates from a linked module chip in a comment thread directly to the target task/requirement card. */
+  async function jumpToLinkedModule(targetTaskId, targetRequirementId) {
+    closeInlinePreview();
+    closeThreadDrawer();
+    closeModal();
+    switchNavView("workspace");
+
+    if (targetTaskId && state.selectedTask?.id !== targetTaskId) {
+      await loadTaskDetail(targetTaskId);
+    }
+
+    setTimeout(() => {
+      const targetRow = targetRequirementId
+        ? el.checklistList.querySelector(`[data-req-id="${targetRequirementId}"]`)
+        : el.activeTaskContainer;
+      if (targetRow) {
+        targetRow.scrollIntoView({ behavior: "smooth", block: "center" });
+        targetRow.classList.add("module-jump-pulse");
+        setTimeout(() => targetRow.classList.remove("module-jump-pulse"), 1800);
+      }
+    }, 60);
+  }
+
   // --- Data Loading ---
 
   async function loadGroups(preferGroupId = null) {
@@ -1172,18 +1214,41 @@
       return;
     }
 
-    el.timelineList.innerHTML = events.map((ev) => `
-      <li class="timeline-node">
-        <span class="timeline-dot dot-${escapeHtml(ev.eventType)}" aria-hidden="true"></span>
-        <div class="timeline-header">
-          <span class="timeline-actor-line">
-            <strong>${escapeHtml(ev.actorName)}</strong> · ${escapeHtml(formatTimelineVerb(ev.eventType))}
-          </span>
-          <span class="timeline-time">${escapeHtml(formatDateTime(ev.createdAtUtc))}</span>
-        </div>
-        <p class="timeline-summary">${escapeHtml(ev.summary)}</p>
-      </li>
-    `).join("");
+    el.timelineList.innerHTML = events.map((ev) => {
+      const replyCount = Number(ev.replyCount || 0);
+      const replyBadge = replyCount > 0
+        ? `<span class="thread-open-pill" style="margin-top:4px;">${replyCount} ${replyCount === 1 ? "reply" : "replies"}</span>`
+        : "";
+      return `
+        <li class="timeline-node thread-clickable" data-timeline-thread="${ev.id}" title="Click to open discussion thread">
+          <span class="timeline-dot dot-${escapeHtml(ev.eventType)}" aria-hidden="true"></span>
+          <div class="timeline-header">
+            <span class="timeline-actor-line">
+              <strong>${escapeHtml(ev.actorName)}</strong> · ${escapeHtml(formatTimelineVerb(ev.eventType))}
+            </span>
+            <span class="timeline-time">${escapeHtml(formatDateTime(ev.createdAtUtc))}</span>
+          </div>
+          <p class="timeline-summary">${escapeHtml(ev.summary)}</p>
+          ${replyBadge}
+        </li>
+      `;
+    }).join("");
+
+    el.timelineList.querySelectorAll("[data-timeline-thread]").forEach((node) => {
+      node.addEventListener("click", () => {
+        const ev = events.find((item) => item.id === node.dataset.timelineThread);
+        if (!ev) return;
+        openCommentThreadDrawer({
+          threadRootId: ev.id,
+          threadKind: "timeline",
+          task,
+          rootAuthor: ev.actorName,
+          rootTimestamp: ev.createdAtUtc,
+          rootTitle: `${ev.actorName} · ${formatTimelineVerb(ev.eventType)}`,
+          rootBody: ev.summary
+        });
+      });
+    });
   }
 
   // --- Primary Column: Task Detail & Unified Checklist ---
@@ -1236,18 +1301,34 @@
       el.btnInspectCover.onclick = null;
     }
 
-    // Optional starter reference files (clickable for inline modal preview without downloading)
+    // Optional starter reference files (decongested clean file cards with inline preview)
     const refs = task.referenceFiles || [];
     if (refs.length > 0) {
       el.taskReferenceStrip.classList.remove("hidden");
-      el.taskReferenceList.innerHTML = refs.map((ref) => `
-        <span class="task-ref-chip">
-          ${ref.languageDisplayName ? `<span class="proof-inline-badge">${escapeHtml(ref.languageDisplayName)}</span>` : ""}
-          <button type="button" class="task-ref-link" data-inspect-ref="${ref.id}">${escapeHtml(ref.fileName)}</button>
-          <span class="meta-text">${escapeHtml(formatBytes(ref.fileSizeBytes))}</span>
-          <button type="button" class="task-ref-del" data-delete-ref="${ref.id}" title="Remove reference file" aria-label="Remove ${escapeHtml(ref.fileName)}">✕</button>
-        </span>
-      `).join("");
+      el.taskReferenceList.innerHTML = refs.map((ref) => {
+        const extLabel = (ref.fileName && ref.fileName.includes("."))
+          ? ref.fileName.split(".").pop().toUpperCase().slice(0, 5)
+          : "FILE";
+        const typeBadge = ref.languageDisplayName || extLabel;
+        return `
+          <div class="task-ref-chip">
+            <div class="task-ref-main">
+              <span class="proof-type-tile">${escapeHtml(typeBadge)}</span>
+              <div class="proof-entry-main">
+                <div class="proof-entry-top">
+                  <button type="button" class="task-ref-link proof-evidence-link" data-inspect-ref="${ref.id}">${escapeHtml(ref.fileName)}</button>
+                  <span class="proof-size-chip">${escapeHtml(formatBytes(ref.fileSizeBytes))}</span>
+                </div>
+                ${ref.uploadedByName ? `<div class="proof-entry-sub">Added by ${escapeHtml(ref.uploadedByName)}</div>` : ""}
+              </div>
+            </div>
+            <div class="task-ref-actions">
+              <button type="button" class="btn btn-secondary btn-xs" data-inspect-ref="${ref.id}">View</button>
+              <button type="button" class="btn-ghost btn-xs btn-danger-text" data-delete-ref="${ref.id}" aria-label="Remove ${escapeHtml(ref.fileName)}">Remove</button>
+            </div>
+          </div>
+        `;
+      }).join("");
 
       el.taskReferenceList.querySelectorAll("[data-inspect-ref]").forEach((btn) => {
         btn.addEventListener("click", () => {
@@ -1339,16 +1420,17 @@
         : `<div class="proof-tray">${attached.map((s) => renderProofEntry(s)).join("")}</div>`;
 
       return `
-        <li class="checklist-item">
+        <li class="checklist-item" data-req-id="${req.id}">
           <div class="checklist-header">
             <div class="checklist-copy">
               <div class="checklist-title-row">
                 <h3 class="checklist-title">${escapeHtml(req.title)}</h3>
                 <span class="req-state ${stateInfo.cssClass}">${escapeHtml(stateInfo.label)}</span>
               </div>
-              <p class="checklist-rule">
+              <p class="checklist-rule" title="${escapeHtml(req.allowedExtensionsCsv || "")}">
                 ${escapeHtml(formatLabel(req.kind))} · ${req.isMandatory ? "Required" : "Optional"} · ${escapeHtml(req.ruleDescription)}
               </p>
+              ${req.description && req.description.trim() ? `<p class="req-module-desc"><span class="req-module-desc-label">Module Description:</span> ${escapeHtml(req.description)}</p>` : ""}
               ${!req.isSatisfied && req.blockerReason ? `<p class="checklist-rule">${escapeHtml(req.blockerReason)}</p>` : ""}
             </div>
 
@@ -1430,67 +1512,80 @@
     return { label: "Missing", cssClass: "missing" };
   }
 
+  function resolveProofTypeBadge(s) {
+    const artifact = s.artifactType || s.kind;
+    if (artifact === "CodeSnippet") {
+      return (s.codeLanguageDisplayName || getLanguageDisplayName(s.codeLanguage) || "CODE").slice(0, 6);
+    }
+    if (artifact === "Link") return "LINK";
+    if (artifact === "Approval") return "SIGN";
+    if (artifact === "TextNote") return "NOTE";
+    if (s.originalFileName && s.originalFileName.includes(".")) {
+      return s.originalFileName.split(".").pop().toUpperCase().slice(0, 5);
+    }
+    return "FILE";
+  }
+
   function renderProofEntry(s) {
     const artifact = s.artifactType || s.kind;
-    let headlineHtml = "";
+    const typeTile = resolveProofTypeBadge(s);
+    const statusClass = s.verificationStatus === "Verified"
+      ? "verified"
+      : s.verificationStatus === "Rejected"
+        ? "rejected"
+        : "pending";
+    const statusText = formatLabel(s.verificationStatus);
 
-    if (artifact === "File") {
-      const label = s.title || s.originalFileName || "Uploaded file";
-      const fileSub = s.originalFileName && s.title && s.title !== s.originalFileName ? ` · ${s.originalFileName}` : "";
-      const sizeText = s.fileSizeBytes ? ` (${formatBytes(s.fileSizeBytes)})` : "";
-      const langBadge = s.codeLanguageDisplayName ? `<span class="proof-inline-badge">${escapeHtml(s.codeLanguageDisplayName)}</span>` : "";
-      headlineHtml = `
-        <div>
-          <span class="proof-inline-badge">File</span>${langBadge}
-          <a href="#" class="proof-evidence-link" data-inspect-sub="${s.id}">${escapeHtml(label)}</a>
-          <span class="meta-text">${escapeHtml(sizeText)}${escapeHtml(fileSub)}</span>
-        </div>
-        ${s.textContent ? `<p class="proof-note-text">${escapeHtml(s.textContent)}</p>` : ""}
-      `;
-    } else if (artifact === "Link") {
-      const platform = s.platformLabel || detectLinkPlatform(s.externalUrl);
-      const label = s.title || s.externalUrl;
-      headlineHtml = `
-        <div>
-          <span class="proof-inline-badge">${escapeHtml(platform)}</span>
-          <a href="#" class="proof-evidence-link" data-inspect-sub="${s.id}">${escapeHtml(label)}</a>
-        </div>
-        ${s.textContent ? `<p class="proof-note-text">${escapeHtml(s.textContent)}</p>` : ""}
-      `;
-    } else if (artifact === "CodeSnippet") {
-      const label = s.title || "Code snippet";
-      const lang = s.codeLanguageDisplayName || getLanguageDisplayName(s.codeLanguage);
-      headlineHtml = `
-        <div>
-          <span class="proof-inline-badge">${escapeHtml(lang)}</span>
-          <a href="#" class="proof-evidence-link" data-inspect-sub="${s.id}">${escapeHtml(label)}</a>
-        </div>
-      `;
-    } else {
-      headlineHtml = `<p class="proof-note-text"><a href="#" class="proof-evidence-link" data-inspect-sub="${s.id}">Inspect note</a> — ${escapeHtml(s.textContent || "")}</p>`;
+    let titleText = s.title || s.originalFileName || s.externalUrl || "Submitted proof";
+    if (artifact === "TextNote" && !s.title) {
+      titleText = "Written Note";
     }
 
-    const editedLabel = s.updatedAtUtc ? ` · edited ${formatDateTime(s.updatedAtUtc)}` : "";
-    const reviewText = s.verifiedByName
-      ? ` · ${escapeHtml(formatLabel(s.verificationStatus))} by ${escapeHtml(s.verifiedByName)}${s.verificationNotes ? `: ${escapeHtml(s.verificationNotes)}` : ""}`
-      : ` · ${escapeHtml(formatLabel(s.verificationStatus))}`;
+    const sizeHtml = s.fileSizeBytes
+      ? `<span class="proof-size-chip">${escapeHtml(formatBytes(s.fileSizeBytes))}</span>`
+      : "";
 
-    const inspectBtnLabel = s.verificationStatus === "Verified" ? "Inspect" : "Verify";
+    const metaParts = [
+      escapeHtml(s.submittedByName),
+      escapeHtml(formatDateTime(s.submittedAtUtc))
+    ];
+    if (artifact === "File" && s.originalFileName && s.title && s.title !== s.originalFileName) {
+      metaParts.push(escapeHtml(s.originalFileName));
+    }
+    if (s.updatedAtUtc) {
+      metaParts.push(`edited ${escapeHtml(formatDateTime(s.updatedAtUtc))}`);
+    }
+    if (s.verifiedByName) {
+      const notePreview = s.verificationNotes ? `: ${escapeHtml(s.verificationNotes)}` : "";
+      metaParts.push(`${escapeHtml(statusText)} by ${escapeHtml(s.verifiedByName)}${notePreview}`);
+    }
+
+    const subtitleNote = (s.textContent && artifact !== "CodeSnippet")
+      ? `<p class="proof-note-text" title="${escapeHtml(s.textContent)}">${escapeHtml(s.textContent)}</p>`
+      : "";
+
+    const inspectBtnLabel = s.verificationStatus === "Verified" ? "View" : "Verify";
     const inspectBtnClass = s.verificationStatus === "Verified" ? "btn btn-secondary btn-xs" : "btn btn-success btn-xs";
     const canEdit = artifact !== "Approval";
 
     return `
       <div class="proof-entry">
-        <div class="proof-entry-main">
-          ${headlineHtml}
-          <div class="proof-meta-line">
-            ${escapeHtml(s.submittedByName)} · ${escapeHtml(formatDateTime(s.submittedAtUtc))}${escapeHtml(editedLabel)}${reviewText}
+        <div class="proof-entry-left">
+          <span class="proof-type-tile">${escapeHtml(typeTile)}</span>
+          <div class="proof-entry-main">
+            <div class="proof-entry-top">
+              <a href="#" class="proof-evidence-link" data-inspect-sub="${s.id}">${escapeHtml(titleText)}</a>
+              ${sizeHtml}
+              <span class="req-state ${statusClass}">${escapeHtml(statusText)}</span>
+            </div>
+            <div class="proof-entry-sub">${metaParts.join(" · ")}</div>
+            ${subtitleNote}
           </div>
         </div>
         <div class="proof-entry-actions">
           <button class="${inspectBtnClass}" data-inspect-sub="${s.id}" type="button">${inspectBtnLabel}</button>
           ${canEdit ? `<button class="btn btn-secondary btn-xs" data-edit-sub="${s.id}" type="button">Edit</button>` : ""}
-          ${s.verificationStatus !== "Rejected" ? `<button class="btn btn-secondary btn-xs btn-danger-text" data-reject-sub="${s.id}" type="button">Reject</button>` : ""}
+          ${s.verificationStatus === "Pending" ? `<button class="btn btn-secondary btn-xs btn-danger-text" data-reject-sub="${s.id}" type="button">Reject</button>` : ""}
           <button class="btn-ghost btn-xs btn-danger-text" data-delete-sub="${s.id}" type="button">Remove</button>
         </div>
       </div>
@@ -2438,26 +2533,54 @@
           return;
         }
 
-        commentsFeed.innerHTML = annotations.map((ann) => `
-          <div class="proof-comment-card ${ann.id === highlightNewId ? "pulse" : ""}" data-feed-ann-id="${ann.id}">
-            <div class="proof-comment-head">
-              <span><strong>${escapeHtml(ann.authorName)}</strong> · ${escapeHtml(formatDateTime(ann.createdAtUtc))}</span>
-              <button type="button" class="btn-ghost btn-xs btn-danger-text" data-del-ann="${ann.id}">Remove</button>
+        commentsFeed.innerHTML = annotations.map((ann) => {
+          const replyCount = Number(ann.replyCount || 0);
+          const replyLabel = replyCount > 0 ? `${replyCount} ${replyCount === 1 ? "reply" : "replies"}` : "Reply in thread";
+          return `
+            <div class="proof-comment-card ${ann.id === highlightNewId ? "pulse" : ""}" data-feed-ann-id="${ann.id}" title="Click to open comment thread">
+              <div class="proof-comment-head">
+                <span><strong>${escapeHtml(ann.authorName)}</strong> · ${escapeHtml(formatDateTime(ann.createdAtUtc))}</span>
+                <button type="button" class="btn-ghost btn-xs btn-danger-text" data-del-ann="${ann.id}">Remove</button>
+              </div>
+              ${ann.selectedText ? `<span class="proof-comment-excerpt hl-${escapeHtml(ann.highlightColor || "yellow")}">“${escapeHtml(ann.selectedText)}”</span>` : ""}
+              ${ann.commentBody ? `<p class="proof-comment-body">${escapeHtml(ann.commentBody)}</p>` : ""}
+              <div class="proof-comment-foot">
+                <button type="button" class="thread-open-pill" data-open-thread="${ann.id}">${escapeHtml(replyLabel)}</button>
+                ${ann.selectedText ? `<span class="meta-text">Anchored excerpt</span>` : ""}
+              </div>
             </div>
-            ${ann.selectedText ? `<span class="proof-comment-excerpt hl-${escapeHtml(ann.highlightColor || "yellow")}">“${escapeHtml(ann.selectedText)}”</span>` : ""}
-            ${ann.commentBody ? `<p class="proof-comment-body">${escapeHtml(ann.commentBody)}</p>` : ""}
-          </div>
-        `).join("");
+          `;
+        }).join("");
 
         commentsFeed.querySelectorAll("[data-feed-ann-id]").forEach((card) => {
           card.addEventListener("click", (ev) => {
             if (ev.target.closest("[data-del-ann]")) return;
             const annId = card.dataset.feedAnnId;
             const targetMark = viewerPane?.querySelector(`.doc-highlight[data-ann-id="${annId}"]`);
-            if (!targetMark) return;
-            targetMark.scrollIntoView({ behavior: "smooth", block: "center" });
-            targetMark.classList.add("hl-pulse");
-            setTimeout(() => targetMark.classList.remove("hl-pulse"), 1400);
+            if (targetMark) {
+              targetMark.scrollIntoView({ behavior: "smooth", block: "center" });
+              targetMark.classList.add("hl-pulse");
+              setTimeout(() => targetMark.classList.remove("hl-pulse"), 1400);
+            }
+            const ann = annotations.find((a) => a.id === annId);
+            if (ann) {
+              openCommentThreadDrawer({
+                threadRootId: ann.id,
+                threadKind: "annotation",
+                task,
+                submission,
+                rootAuthor: ann.authorName,
+                rootTimestamp: ann.createdAtUtc,
+                rootTitle: `${ann.authorName} · ${ann.annotationKind === "highlight" ? "Highlight comment" : "Comment"}`,
+                rootBody: ann.commentBody || "",
+                rootExcerpt: ann.selectedText || "",
+                rootColor: ann.highlightColor || "yellow",
+                onReplyCountChange: (nextCount) => {
+                  ann.replyCount = nextCount;
+                  renderCommentsFeed();
+                }
+              });
+            }
           });
         });
 
@@ -2967,66 +3090,440 @@
     });
   }
 
-  /** Opens an in-browser read-only preview modal for a task cover photo or starter reference file. */
-  async function openInspectAttachmentModal(task, attachment) {
-    openModal(`Reference — ${attachment.fileName || "Attachment"}`, `<p class="muted-text">Loading preview...</p>`, null, "modal-wide");
-    try {
-      const data = await apiRequest(attachment.inspectUrl || `/api/tasks/${task.id}/attachments/${attachment.id}/inspect`);
-      const metaLine = `${data.originalFileName || attachment.fileName} · ${formatBytes(data.fileSizeBytes)} · Added by ${data.submittedByName}`;
-      let viewerHtml = "";
+  /** Renders an inline preview for any uploaded image, PDF, DOCX, code file, or ZIP archive inside a modal host. */
+  function renderInlineAttachmentViewer(hostBody, titleEl, data, onCloseFn, prefix = "att") {
+    const metaLine = `${data.originalFileName || data.title} · ${formatBytes(data.fileSizeBytes)} · Added by ${data.submittedByName}`;
+    let viewerHtml = "";
 
-      if (data.previewKind === "image") {
+    if (data.previewKind === "image") {
+      viewerHtml = `
+        <div class="image-viewer-frame">
+          <img class="img-fit" src="${escapeHtml(data.contentUrl)}" alt="${escapeHtml(data.originalFileName || data.title)}" />
+        </div>
+      `;
+    } else if (data.previewKind === "pdf") {
+      viewerHtml = data.pdfPreview && data.pdfPreview.pages?.length
+        ? `<div class="pdf-pages-viewer">${renderPdfPagesHtml(data.pdfPreview, [])}</div>`
+        : `<object class="pdf-viewer" data="${escapeHtml(data.contentUrl)}" type="application/pdf"><iframe class="pdf-viewer" src="${escapeHtml(data.contentUrl)}" title="${escapeHtml(data.originalFileName || data.title)}"></iframe></object>`;
+    } else if (data.previewKind === "docx") {
+      viewerHtml = `<div class="docx-viewer">${renderDocxBlocksHtml(data.docxPreview)}</div>`;
+    } else if (data.previewKind === "code") {
+      const langBadge = data.codeLanguageDisplayName || getLanguageDisplayName(data.codeLanguage);
+      viewerHtml = `
+        <div class="proof-viewer-toolbar" id="${prefix}CodeToolbar">${buildCodeToolbarHtml(langBadge, false)}</div>
+        <div id="${prefix}CodeViewer" class="code-viewer"></div>
+      `;
+    } else if (data.previewKind === "zip") {
+      const entries = data.zipEntries || [];
+      const fileEntries = entries.filter((e) => !e.isDirectory);
+      if (data.zipEntryUrlPrefix && fileEntries.length > 0) {
+        const treeHtml = entries.map((entry) => {
+          const entryPath = entry.fullPath || entry.path;
+          const depth = Math.max(0, entryPath.split("/").filter(Boolean).length - 1);
+          const indentPx = 10 + depth * 14;
+          if (entry.isDirectory) {
+            return `<div class="zip-folder-btn" style="padding-left:${indentPx}px;">▸ ${escapeHtml(entry.name)}/</div>`;
+          }
+          const badge = entry.languageDisplayName || (entry.previewKind !== "binary" ? entry.previewKind.toUpperCase() : "BIN");
+          return `
+            <button type="button" class="zip-entry-btn" style="padding-left:${indentPx}px;" data-inline-zip-path="${escapeHtml(entryPath)}">
+              <span class="zip-entry-name">${escapeHtml(entry.name)}</span>
+              <span class="zip-entry-sub"><span class="zip-entry-lang">${escapeHtml(badge)}</span><span>${escapeHtml(formatBytes(entry.sizeBytes ?? entry.uncompressedBytes))}</span></span>
+            </button>
+          `;
+        }).join("");
         viewerHtml = `
-          <div class="image-viewer-frame">
-            <img class="img-fit" src="${escapeHtml(data.contentUrl)}" alt="${escapeHtml(data.originalFileName)}" />
+          <div class="zip-explorer">
+            <div class="zip-tree" id="${prefix}ZipTree">${treeHtml}</div>
+            <div class="zip-entry-preview" id="${prefix}ZipPreview">
+              <div class="docx-viewer"><p class="muted-text">Select a file inside the archive to inspect inline.</p></div>
+            </div>
           </div>
         `;
-      } else if (data.previewKind === "pdf") {
-        viewerHtml = data.pdfPreview && data.pdfPreview.pages?.length
-          ? `<div class="pdf-pages-viewer">${renderPdfPagesHtml(data.pdfPreview, [])}</div>`
-          : `<object class="pdf-viewer" data="${escapeHtml(data.contentUrl)}" type="application/pdf"><iframe class="pdf-viewer" src="${escapeHtml(data.contentUrl)}" title="${escapeHtml(data.originalFileName)}"></iframe></object>`;
-      } else if (data.previewKind === "docx") {
-        viewerHtml = `<div class="docx-viewer">${renderDocxBlocksHtml(data.docxPreview)}</div>`;
-      } else if (data.previewKind === "code") {
-        const langBadge = data.codeLanguageDisplayName || getLanguageDisplayName(data.codeLanguage);
-        viewerHtml = `
-          <div class="proof-viewer-toolbar" id="refCodeToolbar">${buildCodeToolbarHtml(langBadge, false)}</div>
-          <div id="refCodeViewer" class="code-viewer"></div>
-        `;
-      } else if (data.previewKind === "zip") {
-        const entries = data.zipEntries || [];
-        const fileCount = entries.filter((e) => !e.isDirectory).length;
+      } else {
         viewerHtml = `
           <div class="docx-viewer">
-            <p><strong>${escapeHtml(data.originalFileName)}</strong> · ${fileCount} file(s) inside archive:</p>
+            <p><strong>${escapeHtml(data.originalFileName)}</strong> · ${fileEntries.length} file(s) inside archive:</p>
             <ul style="margin: 8px 0 0; padding-left: 18px;">
               ${entries.slice(0, 60).map((e) => `<li>${escapeHtml(e.path || e.fullPath)} (${e.isDirectory ? "folder" : escapeHtml(formatBytes(e.sizeBytes ?? e.uncompressedBytes))})</li>`).join("")}
             </ul>
           </div>
         `;
-      } else {
-        viewerHtml = `<div class="docx-viewer"><p class="muted-text">Inline preview unavailable for this file format.</p></div>`;
       }
+    } else {
+      viewerHtml = `<div class="docx-viewer"><p class="muted-text">Inline preview unavailable for this file format.</p></div>`;
+    }
 
-      el.modalTitle.textContent = data.title || attachment.fileName;
-      el.modalBody.innerHTML = `
-        <p class="muted-text" style="margin-bottom: 10px;">${escapeHtml(metaLine)}</p>
-        ${viewerHtml}
-        <div class="modal-footer" style="margin-top: 12px;">
-          <button type="button" class="btn btn-secondary" data-cancel-modal>Close</button>
-        </div>
-      `;
-      el.modalBody.querySelector("[data-cancel-modal]").addEventListener("click", closeModal);
+    titleEl.textContent = data.title || data.originalFileName || "Attachment";
+    hostBody.innerHTML = `
+      <p class="muted-text" style="margin-bottom: 10px;">${escapeHtml(metaLine)}</p>
+      ${viewerHtml}
+      <div class="modal-footer" style="margin-top: 12px;">
+        <button type="button" class="btn btn-secondary" data-close-viewer>Close</button>
+      </div>
+    `;
+    hostBody.querySelector("[data-close-viewer]").addEventListener("click", onCloseFn);
 
-      if (data.previewKind === "code") {
-        attachCodeViewerBehavior(
-          el.modalBody.querySelector("#refCodeToolbar"),
-          el.modalBody.querySelector("#refCodeViewer"),
-          { originalText: data.contentText, langKey: data.codeLanguage || "txt" }
-        );
+    if (data.previewKind === "code") {
+      attachCodeViewerBehavior(
+        hostBody.querySelector(`#${prefix}CodeToolbar`),
+        hostBody.querySelector(`#${prefix}CodeViewer`),
+        { originalText: data.contentText, langKey: data.codeLanguage || "txt" }
+      );
+    }
+
+    if (data.previewKind === "zip" && data.zipEntryUrlPrefix) {
+      const tree = hostBody.querySelector(`#${prefix}ZipTree`);
+      const previewPane = hostBody.querySelector(`#${prefix}ZipPreview`);
+      const loadEntry = async (entryPath) => {
+        if (!previewPane) return;
+        previewPane.innerHTML = `<div class="docx-viewer"><p class="muted-text">Loading ${escapeHtml(entryPath)}...</p></div>`;
+        try {
+          const entry = await apiRequest(`${data.zipEntryUrlPrefix}/zip-entry?path=${encodeURIComponent(entryPath)}`);
+          const crumb = `<div class="zip-entry-breadcrumb"><strong>${escapeHtml(entry.fullPath)}</strong><span>${escapeHtml(formatBytes(entry.uncompressedBytes))}</span></div>`;
+          if (entry.previewKind === "code") {
+            const langBadge = entry.languageDisplayName || getLanguageDisplayName(entry.language);
+            previewPane.innerHTML = `${crumb}<div class="proof-viewer-toolbar" id="${prefix}ZipCodeToolbar">${buildCodeToolbarHtml(langBadge, false)}</div><div id="${prefix}ZipCodeViewer" class="code-viewer"></div>`;
+            attachCodeViewerBehavior(
+              previewPane.querySelector(`#${prefix}ZipCodeToolbar`),
+              previewPane.querySelector(`#${prefix}ZipCodeViewer`),
+              { originalText: entry.contentText, langKey: entry.language || "txt" }
+            );
+          } else if (entry.previewKind === "docx") {
+            previewPane.innerHTML = `${crumb}<div class="docx-viewer">${renderDocxBlocksHtml(entry.docxPreview)}</div>`;
+          } else if (entry.previewKind === "image") {
+            previewPane.innerHTML = `${crumb}<div class="image-viewer-frame"><img class="img-fit" src="${escapeHtml(entry.contentUrl)}" alt="${escapeHtml(entry.name)}" /></div>`;
+          } else if (entry.previewKind === "pdf") {
+            previewPane.innerHTML = entry.pdfPreview?.pages?.length
+              ? `${crumb}<div class="pdf-pages-viewer">${renderPdfPagesHtml(entry.pdfPreview, [])}</div>`
+              : `${crumb}<object class="pdf-viewer" data="${escapeHtml(entry.contentUrl)}" type="application/pdf"><iframe class="pdf-viewer" src="${escapeHtml(entry.contentUrl)}" title="${escapeHtml(entry.name)}"></iframe></object>`;
+          } else {
+            previewPane.innerHTML = `${crumb}<div class="docx-viewer"><p class="muted-text">Binary file (${escapeHtml(formatBytes(entry.uncompressedBytes))}).</p></div>`;
+          }
+        } catch (err) {
+          previewPane.innerHTML = `<div class="docx-viewer"><p class="muted-text">${escapeHtml(err.message)}</p></div>`;
+        }
+      };
+
+      const entryBtns = Array.from(tree?.querySelectorAll("[data-inline-zip-path]") || []);
+      entryBtns.forEach((btn) => {
+        btn.addEventListener("click", () => {
+          entryBtns.forEach((b) => b.classList.remove("active"));
+          btn.classList.add("active");
+          loadEntry(btn.dataset.inlineZipPath);
+        });
+      });
+      if (entryBtns.length > 0) {
+        entryBtns[0].classList.add("active");
+        loadEntry(entryBtns[0].dataset.inlineZipPath);
       }
+    }
+  }
+
+  /** Opens an in-browser read-only preview modal for a task cover photo or starter reference file. */
+  async function openInspectAttachmentModal(task, attachment) {
+    openModal(`Reference — ${attachment.fileName || "Attachment"}`, `<p class="muted-text">Loading preview...</p>`, null, "modal-wide");
+    try {
+      const data = await apiRequest(attachment.inspectUrl || `/api/tasks/${task.id}/attachments/${attachment.id}/inspect`);
+      renderInlineAttachmentViewer(el.modalBody, el.modalTitle, data, closeModal, "ref");
     } catch (err) {
       el.modalBody.innerHTML = `<p class="muted-text">${escapeHtml(err.message)}</p>`;
+    }
+  }
+
+  /** Opens a layered inline preview modal for files uploaded inside a Comment Thread reply without closing the thread. */
+  async function openThreadReplyAttachmentPreview(reply) {
+    el.inlinePreviewTitle.textContent = reply.attachmentFileName || "Reply Attachment";
+    el.inlinePreviewBody.innerHTML = `<p class="muted-text">Loading inline viewer...</p>`;
+    el.inlinePreviewBackdrop.classList.remove("hidden");
+    try {
+      const data = await apiRequest(reply.attachmentInspectUrl || `/api/threads/replies/${reply.id}/inspect`);
+      renderInlineAttachmentViewer(el.inlinePreviewBody, el.inlinePreviewTitle, data, closeInlinePreview, "reply");
+    } catch (err) {
+      el.inlinePreviewBody.innerHTML = `
+        <p class="muted-text">${escapeHtml(err.message)}</p>
+        <div class="modal-footer" style="margin-top:12px;">
+          <button type="button" class="btn btn-secondary" id="btnErrClosePreview">Close</button>
+        </div>
+      `;
+      el.inlinePreviewBody.querySelector("#btnErrClosePreview")?.addEventListener("click", closeInlinePreview);
+    }
+  }
+
+  /** Builds selectable Module/Requirement options across the active task and sibling tasks in the Space. */
+  async function loadModuleLinkOptions(currentTask) {
+    const options = [];
+    const seenReqIds = new Set();
+
+    const addTaskModules = (taskObj, prefixLabel) => {
+      (taskObj?.requirements || []).forEach((r) => {
+        if (seenReqIds.has(r.id)) return;
+        seenReqIds.add(r.id);
+        options.push({
+          taskId: taskObj.id,
+          requirementId: r.id,
+          title: r.title,
+          label: `${prefixLabel} — ${r.title}`
+        });
+      });
+    };
+
+    addTaskModules(currentTask, `#${currentTask.taskNumber} (This task)`);
+
+    const siblingSummaries = (state.allGroupTasks || []).filter((t) => t.id !== currentTask.id).slice(0, 12);
+    if (siblingSummaries.length > 0) {
+      const siblingDetails = await Promise.all(
+        siblingSummaries.map((s) => apiRequest(`/api/tasks/${s.id}`).catch(() => null))
+      );
+      siblingDetails.filter(Boolean).forEach((sib) => {
+        addTaskModules(sib, `#${sib.taskNumber} ${sib.title}`);
+      });
+    }
+
+    return options;
+  }
+
+  /** Opens a focused right-side Comment Thread Drawer allowing replies, inline file uploads, and clickable module links. */
+  async function openCommentThreadDrawer(opts) {
+    const {
+      threadRootId,
+      threadKind = "annotation",
+      task,
+      submission = null,
+      rootAuthor = "Team Member",
+      rootTimestamp = null,
+      rootTitle = "Comment Thread",
+      rootBody = "",
+      rootExcerpt = "",
+      rootColor = "yellow",
+      onReplyCountChange = null
+    } = opts;
+
+    el.threadDrawerTitle.textContent = "Comment Thread";
+    el.threadDrawerSubtitle.textContent = submission
+      ? `Proof: ${submission.title || submission.originalFileName || "Submission"} · Task #${task.taskNumber}`
+      : `Task #${task.taskNumber}: ${task.title}`;
+    el.threadDrawerBody.innerHTML = `<p class="muted-text">Loading thread replies...</p>`;
+    el.threadDrawerBackdrop.classList.remove("hidden");
+
+    try {
+      const [repliesData, moduleOptions] = await Promise.all([
+        apiRequest(`/api/threads/${threadRootId}/replies`),
+        loadModuleLinkOptions(task)
+      ]);
+      let replies = Array.isArray(repliesData) ? repliesData : [];
+      let pendingFile = null;
+
+      const rootTime = rootTimestamp ? ` · ${formatDateTime(rootTimestamp)}` : "";
+      const moduleSelectOptions = [`<option value="">Link a module (optional)...</option>`]
+        .concat(moduleOptions.map((m) =>
+          `<option value="${escapeHtml(m.taskId)}|${escapeHtml(m.requirementId)}|${escapeHtml(m.title)}">${escapeHtml(m.label)}</option>`
+        )).join("");
+
+      el.threadDrawerBody.innerHTML = `
+        <div class="thread-root-banner">
+          <div class="proof-comment-head">
+            <span><strong>${escapeHtml(rootAuthor)}</strong>${escapeHtml(rootTime)}</span>
+            <span class="meta-text">${escapeHtml(threadKind === "timeline" ? "Activity Note" : "Proof Comment")}</span>
+          </div>
+          ${rootExcerpt ? `<span class="proof-comment-excerpt hl-${escapeHtml(rootColor)}">“${escapeHtml(rootExcerpt)}”</span>` : ""}
+          ${rootBody ? `<p class="thread-reply-body">${escapeHtml(rootBody)}</p>` : `<p class="muted-text">No message text on this comment.</p>`}
+        </div>
+
+        <div class="section-top-row">
+          <span class="proof-message-label" style="margin-bottom:0;">Thread Replies</span>
+          <span id="threadReplyCountChip" class="meta-text">${replies.length}</span>
+        </div>
+
+        <div id="threadRepliesList" class="thread-replies-list"></div>
+
+        <form id="threadReplyForm" class="thread-composer">
+          <textarea id="threadMessageInput" class="textarea-input" style="min-height:70px;" placeholder="Reply in this thread..."></textarea>
+          <div class="thread-composer-controls">
+            <div>
+              <label class="field-label" style="margin:0;">Attach supporting file
+                <input id="threadFileInput" type="file" class="text-input" accept="${Array.from(SUPPORTED_UPLOAD_EXTENSIONS).join(",")}" />
+              </label>
+            </div>
+            <div>
+              <label class="field-label" style="margin:0;">Link module / requirement
+                <select id="threadModuleSelect" class="select-input">${moduleSelectOptions}</select>
+              </label>
+            </div>
+          </div>
+          <div id="threadPickedFileRow" class="thread-attachment-preview hidden"></div>
+          <div class="modal-footer" style="margin-top:2px;">
+            <button type="button" class="btn btn-secondary btn-sm" id="btnCloseThreadFooter">Close</button>
+            <button type="submit" class="btn btn-primary btn-sm" id="btnSendThreadReply">Post Reply</button>
+          </div>
+        </form>
+      `;
+
+      const repliesList = el.threadDrawerBody.querySelector("#threadRepliesList");
+      const countChip = el.threadDrawerBody.querySelector("#threadReplyCountChip");
+      const fileInput = el.threadDrawerBody.querySelector("#threadFileInput");
+      const filePreviewRow = el.threadDrawerBody.querySelector("#threadPickedFileRow");
+      const msgInput = el.threadDrawerBody.querySelector("#threadMessageInput");
+      const moduleSelect = el.threadDrawerBody.querySelector("#threadModuleSelect");
+
+      const renderPickedFile = () => {
+        if (!pendingFile) {
+          filePreviewRow.classList.add("hidden");
+          filePreviewRow.innerHTML = "";
+          return;
+        }
+        const meta = describePickedFile(pendingFile);
+        filePreviewRow.classList.remove("hidden");
+        filePreviewRow.innerHTML = `
+          <span><strong>${escapeHtml(pendingFile.name)}</strong> · ${escapeHtml(meta)}</span>
+          <button type="button" class="btn-ghost btn-xs btn-danger-text" id="btnClearThreadFile">Clear</button>
+        `;
+        filePreviewRow.querySelector("#btnClearThreadFile")?.addEventListener("click", () => {
+          pendingFile = null;
+          fileInput.value = "";
+          renderPickedFile();
+        });
+      };
+
+      const renderReplies = () => {
+        countChip.textContent = String(replies.length);
+        if (typeof onReplyCountChange === "function") {
+          onReplyCountChange(replies.length);
+        }
+
+        if (replies.length === 0) {
+          repliesList.innerHTML = `<p class="muted-text">No replies yet. Start the discussion below, attach files, or link a module.</p>`;
+          return;
+        }
+
+        repliesList.innerHTML = replies.map((r) => {
+          const extTag = r.languageDisplayName || (r.attachmentFileName?.includes(".") ? r.attachmentFileName.split(".").pop().toUpperCase().slice(0, 5) : "FILE");
+          const attachmentHtml = r.attachmentFileName ? `
+            <div class="thread-reply-attachment">
+              <div class="thread-reply-attachment-meta">
+                <span class="proof-type-tile" style="height:28px;min-width:34px;font-size:10px;">${escapeHtml(extTag)}</span>
+                <div style="min-width:0;">
+                  <div class="thread-reply-attachment-name" title="${escapeHtml(r.attachmentFileName)}">${escapeHtml(r.attachmentFileName)}</div>
+                  <div class="meta-text">${escapeHtml(formatBytes(r.attachmentSizeBytes))}</div>
+                </div>
+              </div>
+              <button type="button" class="btn btn-secondary btn-xs" data-preview-reply="${r.id}">View Inline</button>
+            </div>
+          ` : "";
+
+          const moduleChipHtml = r.linkedRequirementId ? `
+            <button type="button" class="thread-module-chip" data-jump-task="${escapeHtml(r.linkedTaskId || r.taskId)}" data-jump-req="${escapeHtml(r.linkedRequirementId)}">
+              Module: ${escapeHtml(r.linkedModuleTitle || "Open Module")} ↗
+            </button>
+          ` : "";
+
+          return `
+            <div class="thread-reply-card">
+              <div class="proof-comment-head">
+                <span><strong>${escapeHtml(r.authorName)}</strong> · ${escapeHtml(formatDateTime(r.createdAtUtc))}</span>
+                <button type="button" class="btn-ghost btn-xs btn-danger-text" data-del-reply="${r.id}">Remove</button>
+              </div>
+              ${r.messageBody ? `<p class="thread-reply-body">${escapeHtml(r.messageBody)}</p>` : ""}
+              ${attachmentHtml}
+              ${moduleChipHtml}
+            </div>
+          `;
+        }).join("");
+
+        repliesList.querySelectorAll("[data-preview-reply]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const target = replies.find((item) => item.id === btn.dataset.previewReply);
+            if (target) openThreadReplyAttachmentPreview(target);
+          });
+        });
+
+        repliesList.querySelectorAll("[data-jump-req]").forEach((chip) => {
+          chip.addEventListener("click", () => {
+            jumpToLinkedModule(chip.dataset.jumpTask, chip.dataset.jumpReq);
+          });
+        });
+
+        repliesList.querySelectorAll("[data-del-reply]").forEach((btn) => {
+          btn.addEventListener("click", async () => {
+            try {
+              await apiRequest(`/api/threads/replies/${btn.dataset.delReply}`, { method: "DELETE" });
+              replies = replies.filter((item) => item.id !== btn.dataset.delReply);
+              renderReplies();
+              await loadTaskDetailSilently(task.id);
+            } catch (err) {
+              showToast(err.message, "error");
+            }
+          });
+        });
+      };
+
+      renderReplies();
+
+      fileInput.addEventListener("change", () => {
+        const picked = fileInput.files?.[0] || null;
+        if (picked) {
+          const errMsg = validatePickedFile(picked, null);
+          if (errMsg) {
+            showToast(errMsg, "error");
+            fileInput.value = "";
+            pendingFile = null;
+            renderPickedFile();
+            return;
+          }
+        }
+        pendingFile = picked;
+        renderPickedFile();
+      });
+
+      el.threadDrawerBody.querySelector("#btnCloseThreadFooter").addEventListener("click", closeThreadDrawer);
+
+      el.threadDrawerBody.querySelector("#threadReplyForm").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const messageBody = msgInput.value.trim();
+        const moduleRaw = moduleSelect.value;
+        let linkedTaskId = "";
+        let linkedRequirementId = "";
+        let linkedModuleTitle = "";
+        if (moduleRaw) {
+          const parts = moduleRaw.split("|");
+          linkedTaskId = parts[0] || "";
+          linkedRequirementId = parts[1] || "";
+          linkedModuleTitle = parts.slice(2).join("|") || "";
+        }
+
+        if (!messageBody && !pendingFile && !linkedRequirementId) {
+          showToast("Write a reply, upload a file, or link a module first.", "info");
+          return;
+        }
+
+        const fd = new FormData();
+        fd.append("taskId", task.id);
+        fd.append("threadKind", threadKind);
+        if (submission?.id) fd.append("submissionId", submission.id);
+        if (state.selectedActorId) fd.append("authorMemberId", state.selectedActorId);
+        if (messageBody) fd.append("messageBody", messageBody);
+        if (pendingFile) fd.append("file", pendingFile);
+        if (linkedTaskId) fd.append("linkedTaskId", linkedTaskId);
+        if (linkedRequirementId) fd.append("linkedRequirementId", linkedRequirementId);
+        if (linkedModuleTitle) fd.append("linkedModuleTitle", linkedModuleTitle);
+
+        try {
+          const created = await apiRequest(`/api/threads/${threadRootId}/replies`, { method: "POST", body: fd });
+          replies.push(created);
+          msgInput.value = "";
+          moduleSelect.value = "";
+          fileInput.value = "";
+          pendingFile = null;
+          renderPickedFile();
+          renderReplies();
+          repliesList.scrollTop = repliesList.scrollHeight;
+          await loadTaskDetailSilently(task.id);
+        } catch (err) {
+          showToast(err.message, "error");
+        }
+      });
+    } catch (err) {
+      el.threadDrawerBody.innerHTML = `<p class="muted-text">${escapeHtml(err.message)}</p>`;
     }
   }
 
@@ -3235,8 +3732,8 @@
         <label class="field-label">Title *
           <input name="title" class="text-input" required value="${escapeHtml(existingTask?.title || "")}" placeholder="e.g., Implement SQLite persistence layer" />
         </label>
-        <label class="field-label">Description
-          <textarea name="description" class="textarea-input">${escapeHtml(existingTask?.description || "")}</textarea>
+        <label class="field-label">Module Description
+          <textarea name="description" class="textarea-input" placeholder="Summarize module scope and deliverables...">${escapeHtml(existingTask?.description || "")}</textarea>
         </label>
         <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;">
           <label class="field-label">Priority
@@ -3468,8 +3965,8 @@
         <label class="field-label">Title *
           <input name="title" class="text-input" required placeholder="e.g., Attach final report PDF" />
         </label>
-        <label class="field-label">Acceptance criteria (optional)
-          <textarea name="description" class="textarea-input" placeholder="Describe what counts as acceptable proof..."></textarea>
+        <label class="field-label">Module Description (optional)
+          <textarea name="description" class="textarea-input" placeholder="Describe module scope and what counts as acceptable proof..."></textarea>
         </label>
         <div id="reqDynamicFields" class="form-stack"></div>
         <label class="checkbox-row">
@@ -3997,6 +4494,27 @@
   document.getElementById("btnCloseModal").addEventListener("click", closeModal);
   el.modalBackdrop.addEventListener("click", (e) => {
     if (e.target === el.modalBackdrop) closeModal();
+  });
+
+  el.btnCloseThreadDrawer.addEventListener("click", closeThreadDrawer);
+  el.threadDrawerBackdrop.addEventListener("click", (e) => {
+    if (e.target === el.threadDrawerBackdrop) closeThreadDrawer();
+  });
+
+  el.btnCloseInlinePreview.addEventListener("click", closeInlinePreview);
+  el.inlinePreviewBackdrop.addEventListener("click", (e) => {
+    if (e.target === el.inlinePreviewBackdrop) closeInlinePreview();
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    if (!el.inlinePreviewBackdrop.classList.contains("hidden")) {
+      closeInlinePreview();
+    } else if (!el.threadDrawerBackdrop.classList.contains("hidden")) {
+      closeThreadDrawer();
+    } else if (!el.modalBackdrop.classList.contains("hidden")) {
+      closeModal();
+    }
   });
 
   initTheme();

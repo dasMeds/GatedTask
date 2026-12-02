@@ -162,6 +162,21 @@ public interface IGatedTaskRepository
     /// <summary>Deletes an annotation or comment from a proof submission.</summary>
     Task DeleteAnnotationAsync(Guid submissionId, Guid annotationId, CancellationToken cancellationToken = default);
 
+    /// <summary>Retrieves chronological thread replies anchored to a proof annotation or timeline event.</summary>
+    Task<IReadOnlyList<CommentThreadReply>> GetThreadRepliesAsync(Guid threadRootId, CancellationToken cancellationToken = default);
+
+    /// <summary>Returns reply counts keyed by ThreadRootId for annotations and timeline items in a task.</summary>
+    Task<IReadOnlyDictionary<Guid, int>> GetThreadReplyCountsByTaskAsync(Guid taskId, CancellationToken cancellationToken = default);
+
+    /// <summary>Retrieves a single comment thread reply by ID, or null if not found.</summary>
+    Task<CommentThreadReply?> GetThreadReplyByIdAsync(Guid replyId, CancellationToken cancellationToken = default);
+
+    /// <summary>Persists a comment thread reply (with optional attachment or module link) and appends an audit event.</summary>
+    Task<CommentThreadReply> AddThreadReplyAsync(CommentThreadReply reply, TimelineEvent auditEvent, CancellationToken cancellationToken = default);
+
+    /// <summary>Deletes a comment thread reply and returns its stored attachment path (if any) for cleanup.</summary>
+    Task<string?> DeleteThreadReplyAsync(Guid replyId, CancellationToken cancellationToken = default);
+
     /// <summary>Returns reference files and optional cover photo for a task.</summary>
     Task<IReadOnlyList<TaskAttachment>> GetTaskAttachmentsAsync(Guid taskId, CancellationToken cancellationToken = default);
 

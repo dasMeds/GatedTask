@@ -379,5 +379,30 @@
       <div id="modalBody" class="modal-body"></div>
     </div>
   </div>
+
+  <!-- Focused Comment Thread Popup / Drawer -->
+  <div id="threadDrawerBackdrop" class="thread-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="threadDrawerTitle">
+    <div class="thread-popup">
+      <div class="modal-header">
+        <div>
+          <h2 id="threadDrawerTitle">Comment Thread</h2>
+          <p id="threadDrawerSubtitle" class="meta-text" style="margin:2px 0 0;"></p>
+        </div>
+        <button id="btnCloseThreadDrawer" class="btn-ghost btn-xs" type="button" aria-label="Close thread">Close</button>
+      </div>
+      <div id="threadDrawerBody" class="thread-popup-body"></div>
+    </div>
+  </div>
+
+  <!-- Layered Inline File Preview Modal (for thread reply attachments) -->
+  <div id="inlinePreviewBackdrop" class="modal-backdrop modal-layer-top hidden" role="dialog" aria-modal="true" aria-labelledby="inlinePreviewTitle">
+    <div class="modal-dialog modal-wide">
+      <div class="modal-header">
+        <h2 id="inlinePreviewTitle">File Preview</h2>
+        <button id="btnCloseInlinePreview" class="btn-ghost btn-xs" type="button" aria-label="Close preview">Close</button>
+      </div>
+      <div id="inlinePreviewBody" class="modal-body"></div>
+    </div>
+  </div>
 </body>
 </html>

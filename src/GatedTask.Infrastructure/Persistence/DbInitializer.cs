@@ -171,6 +171,28 @@ public sealed class DbInitializer
             FOREIGN KEY (UserId) REFERENCES Users(Id) ON DELETE CASCADE
         );
 
+        CREATE TABLE IF NOT EXISTS CommentThreadReplies (
+            Id TEXT PRIMARY KEY,
+            ThreadRootId TEXT NOT NULL,
+            ThreadKind TEXT NOT NULL DEFAULT 'annotation',
+            TaskId TEXT NOT NULL,
+            SubmissionId TEXT NULL,
+            AuthorMemberId TEXT NULL,
+            AuthorName TEXT NOT NULL,
+            MessageBody TEXT NULL,
+            AttachmentFileName TEXT NULL,
+            AttachmentStoredPath TEXT NULL,
+            AttachmentContentType TEXT NULL,
+            AttachmentSizeBytes INTEGER NULL,
+            CodeLanguage TEXT NULL,
+            LinkedTaskId TEXT NULL,
+            LinkedRequirementId TEXT NULL,
+            LinkedModuleTitle TEXT NULL,
+            CreatedAtUtc TEXT NOT NULL,
+            FOREIGN KEY (TaskId) REFERENCES GroupTasks(Id) ON DELETE CASCADE,
+            FOREIGN KEY (SubmissionId) REFERENCES ProofSubmissions(Id) ON DELETE CASCADE
+        );
+
         CREATE INDEX IF NOT EXISTS IX_GroupMembers_GroupId ON GroupMembers(GroupId);
         CREATE INDEX IF NOT EXISTS IX_GroupTasks_GroupId_Status ON GroupTasks(GroupId, Status);
         CREATE INDEX IF NOT EXISTS IX_TaskRequirements_TaskId ON TaskRequirements(TaskId, OrderIndex);
@@ -179,6 +201,8 @@ public sealed class DbInitializer
         CREATE INDEX IF NOT EXISTS IX_ProofAnnotations_SubmissionId ON ProofAnnotations(SubmissionId, CreatedAtUtc);
         CREATE INDEX IF NOT EXISTS IX_TaskAttachments_TaskId ON TaskAttachments(TaskId, AttachmentKind, UploadedAtUtc);
         CREATE INDEX IF NOT EXISTS IX_UserSessions_UserId ON UserSessions(UserId, ExpiresAtUtc);
+        CREATE INDEX IF NOT EXISTS IX_CommentThreadReplies_Root ON CommentThreadReplies(ThreadRootId, CreatedAtUtc);
+        CREATE INDEX IF NOT EXISTS IX_CommentThreadReplies_Task ON CommentThreadReplies(TaskId, ThreadRootId);
         """;
 
     /// <summary>Initializes a new <see cref="DbInitializer"/>.</summary>

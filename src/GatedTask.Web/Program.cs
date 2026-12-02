@@ -358,7 +358,8 @@ api.MapGet("/tasks/{taskId:guid}", async (
         ?? throw new ResourceNotFoundException($"Project group '{task.GroupId}' was not found.");
 
     var membersById = group.Members.ToDictionary(m => m.Id);
-    return Results.Ok(MapTaskDetailDto(task, group, gate.Evaluate(task, membersById)));
+    var replyCounts = await repo.GetThreadReplyCountsByTaskAsync(taskId, ct);
+    return Results.Ok(MapTaskDetailDto(task, group, gate.Evaluate(task, membersById), replyCounts));
 });
 
 api.MapMethods("/tasks/{taskId:guid}", ["PUT", "PATCH"], async (
@@ -1392,6 +1393,7 @@ api.MapGet("/proofs/{submissionId:guid}/inspect", async (
     }
 
     var annotations = await repo.GetAnnotationsBySubmissionAsync(submissionId, ct);
+    var threadReplyCounts = await repo.GetThreadReplyCountsByTaskAsync(submission.TaskId, ct);
 
     return Results.Ok(new
     {
@@ -1426,7 +1428,7 @@ api.MapGet("/proofs/{submissionId:guid}/inspect", async (
         ContentText = contentText,
         PreviousContentText = previousContentText,
         LinkMeta = linkMeta,
-        Annotations = annotations
+        Annotations = annotations.Select(a => MapAnnotationDto(a, threadReplyCounts.GetValueOrDefault(a.Id)))
     });
 });
 
@@ -1547,7 +1549,7 @@ api.MapMethods("/proofs/{submissionId:guid}/annotations", ["POST", "PUT", "PATCH
         summary);
 
     await repo.AddAnnotationAsync(annotation, auditEvent, ct);
-    return Results.Created($"/api/proofs/{submissionId}/annotations/{annotation.Id}", annotation);
+    return Results.Created($"/api/proofs/{submissionId}/annotations/{annotation.Id}", MapAnnotationDto(annotation, 0));
 });
 
 api.MapDelete("/proofs/{submissionId:guid}/annotations/{annotationId:guid}", async (
@@ -1557,6 +1559,303 @@ api.MapDelete("/proofs/{submissionId:guid}/annotations/{annotationId:guid}", asy
     CancellationToken ct) =>
 {
     await repo.DeleteAnnotationAsync(submissionId, annotationId, ct);
+    return Results.NoContent();
+});
+
+// --- Comment Threads (Nested Replies, Inline-Viewable Attachments & Module Jump Links) ---
+
+api.MapGet("/threads/{threadRootId:guid}/replies", async (
+    Guid threadRootId,
+    IGatedTaskRepository repo,
+    CancellationToken ct) =>
+{
+    var replies = await repo.GetThreadRepliesAsync(threadRootId, ct);
+    return Results.Ok(replies.Select(MapThreadReplyDto));
+});
+
+api.MapMethods("/threads/{threadRootId:guid}/replies", ["POST", "PUT"], async (
+    HttpContext httpContext,
+    Guid threadRootId,
+    HttpRequest httpRequest,
+    IGatedTaskRepository repo,
+    IProofStorage storage,
+    CancellationToken ct) =>
+{
+    Guid taskId;
+    Guid? submissionId = null;
+    Guid? explicitAuthorId = null;
+    Guid? linkedTaskId = null;
+    Guid? linkedRequirementId = null;
+    string threadKind = "annotation";
+    string? messageBody = null;
+    string? linkedModuleTitle = null;
+    IFormFile? uploadedFile = null;
+
+    if (httpRequest.HasFormContentType)
+    {
+        var form = await httpRequest.ReadFormAsync(ct);
+        if (!Guid.TryParse(form["taskId"], out taskId))
+        {
+            throw new DomainValidationException("A valid taskId is required for a thread reply.");
+        }
+
+        if (Guid.TryParse(form["submissionId"], out var parsedSubId)) submissionId = parsedSubId;
+        if (Guid.TryParse(form["authorMemberId"], out var parsedAuthorId)) explicitAuthorId = parsedAuthorId;
+        if (Guid.TryParse(form["linkedTaskId"], out var parsedLinkedTaskId)) linkedTaskId = parsedLinkedTaskId;
+        if (Guid.TryParse(form["linkedRequirementId"], out var parsedLinkedReqId)) linkedRequirementId = parsedLinkedReqId;
+        if (!string.IsNullOrWhiteSpace(form["threadKind"])) threadKind = form["threadKind"].ToString();
+        messageBody = form["messageBody"].ToString();
+        linkedModuleTitle = form["linkedModuleTitle"].ToString();
+        uploadedFile = form.Files.GetFile("file") ?? form.Files.FirstOrDefault();
+    }
+    else
+    {
+        var req = await httpRequest.ReadFromJsonAsync<CreateThreadReplyRequest>(ct)
+            ?? throw new DomainValidationException("Reply payload is required.");
+        taskId = req.TaskId;
+        submissionId = req.SubmissionId;
+        explicitAuthorId = req.AuthorMemberId;
+        linkedTaskId = req.LinkedTaskId;
+        linkedRequirementId = req.LinkedRequirementId;
+        threadKind = string.IsNullOrWhiteSpace(req.ThreadKind) ? "annotation" : req.ThreadKind!;
+        messageBody = req.MessageBody;
+        linkedModuleTitle = req.LinkedModuleTitle;
+    }
+
+    var task = await repo.GetTaskAggregateAsync(taskId, ct)
+        ?? throw new ResourceNotFoundException($"Task '{taskId}' was not found.");
+    var group = await repo.GetGroupByIdAsync(task.GroupId, ct)
+        ?? throw new ResourceNotFoundException($"Project group '{task.GroupId}' was not found.");
+    var actor = await ResolveSessionActorStrictAsync(httpContext, group, repo, explicitAuthorId, ct);
+
+    if (linkedRequirementId.HasValue && string.IsNullOrWhiteSpace(linkedModuleTitle))
+    {
+        var matchedReq = task.Requirements.FirstOrDefault(r => r.Id == linkedRequirementId.Value);
+        if (matchedReq is not null)
+        {
+            linkedTaskId ??= task.Id;
+            linkedModuleTitle = matchedReq.Title;
+        }
+        else if (linkedTaskId.HasValue)
+        {
+            var otherTask = await repo.GetTaskAggregateAsync(linkedTaskId.Value, ct);
+            linkedModuleTitle = otherTask?.Requirements.FirstOrDefault(r => r.Id == linkedRequirementId.Value)?.Title;
+        }
+    }
+
+    string? storedPath = null;
+    string? fileName = null;
+    string? contentType = null;
+    long? fileSize = null;
+    string? codeLang = null;
+
+    if (uploadedFile is not null)
+    {
+        var ext = ValidateUploadedFile(uploadedFile, null);
+        if (ext == ".zip")
+        {
+            await using var verifyZip = uploadedFile.OpenReadStream();
+            ZipArchiveInspector.ListEntries(verifyZip, includeDirectories: false);
+        }
+
+        if (IsCodeOrTextExtension(ext))
+        {
+            await using var textStream = uploadedFile.OpenReadStream();
+            using var reader = new StreamReader(textStream);
+            var textContent = await reader.ReadToEndAsync(ct);
+            codeLang = CodeLanguageDetector.Detect(uploadedFile.FileName, textContent).Key;
+        }
+
+        await using var uploadStream = uploadedFile.OpenReadStream();
+        var (savedPath, savedBytes) = await storage.SaveFileAsync(taskId, uploadedFile.FileName, uploadStream, ct);
+        storedPath = savedPath;
+        fileName = uploadedFile.FileName;
+        contentType = ResolveContentType(uploadedFile.FileName, uploadedFile.ContentType);
+        fileSize = savedBytes;
+    }
+
+    var reply = CommentThreadReply.Create(
+        threadRootId,
+        threadKind,
+        taskId,
+        submissionId,
+        actor.Id,
+        actor.FullName,
+        messageBody,
+        fileName,
+        storedPath,
+        contentType,
+        fileSize,
+        codeLang,
+        linkedTaskId,
+        linkedRequirementId,
+        linkedModuleTitle);
+
+    var summaryParts = new List<string>();
+    if (!string.IsNullOrWhiteSpace(reply.MessageBody)) summaryParts.Add(reply.MessageBody);
+    if (!string.IsNullOrWhiteSpace(reply.AttachmentFileName)) summaryParts.Add($"attached '{reply.AttachmentFileName}'");
+    if (!string.IsNullOrWhiteSpace(reply.LinkedModuleTitle)) summaryParts.Add($"linked module '{reply.LinkedModuleTitle}'");
+
+    var auditEvent = TimelineEvent.Record(
+        group.Id,
+        task.Id,
+        actor.Id,
+        actor.FullName,
+        TimelineEventType.ProofCommented,
+        $"Replied in thread: {string.Join(" · ", summaryParts)}");
+
+    try
+    {
+        await repo.AddThreadReplyAsync(reply, auditEvent, ct);
+    }
+    catch
+    {
+        if (!string.IsNullOrWhiteSpace(storedPath))
+        {
+            await storage.DeleteFileAsync(storedPath, ct);
+        }
+        throw;
+    }
+
+    return Results.Created($"/api/threads/{threadRootId}/replies/{reply.Id}", MapThreadReplyDto(reply));
+}).DisableAntiforgery();
+
+api.MapGet("/threads/replies/{replyId:guid}/content", async (
+    Guid replyId,
+    HttpResponse response,
+    IGatedTaskRepository repo,
+    IProofStorage storage,
+    CancellationToken ct) =>
+{
+    var reply = await repo.GetThreadReplyByIdAsync(replyId, ct)
+        ?? throw new ResourceNotFoundException($"Thread reply '{replyId}' was not found.");
+
+    if (string.IsNullOrWhiteSpace(reply.AttachmentStoredPath) || string.IsNullOrWhiteSpace(reply.AttachmentFileName))
+    {
+        throw new ResourceNotFoundException("This thread reply has no file attachment.");
+    }
+
+    var stream = await storage.OpenReadAsync(reply.AttachmentStoredPath, ct);
+    var safeName = reply.AttachmentFileName.Replace("\"", "_");
+    response.Headers.ContentDisposition = $"inline; filename=\"{safeName}\"";
+    return Results.Stream(stream, ResolveContentType(reply.AttachmentFileName, reply.AttachmentContentType));
+});
+
+api.MapGet("/threads/replies/{replyId:guid}/inspect", async (
+    Guid replyId,
+    IGatedTaskRepository repo,
+    IProofStorage storage,
+    ILoggerFactory loggerFactory,
+    CancellationToken ct) =>
+{
+    var reply = await repo.GetThreadReplyByIdAsync(replyId, ct)
+        ?? throw new ResourceNotFoundException($"Thread reply '{replyId}' was not found.");
+
+    if (string.IsNullOrWhiteSpace(reply.AttachmentStoredPath) || string.IsNullOrWhiteSpace(reply.AttachmentFileName))
+    {
+        throw new ResourceNotFoundException("This thread reply has no file attachment.");
+    }
+
+    var inspection = await InspectStoredFileAsync(
+        reply.AttachmentFileName,
+        reply.AttachmentStoredPath,
+        storage,
+        loggerFactory,
+        ct);
+
+    return Results.Ok(new
+    {
+        reply.Id,
+        reply.TaskId,
+        Title = CodeLanguageDetector.DeriveTitleFromFileName(reply.AttachmentFileName),
+        OriginalFileName = reply.AttachmentFileName,
+        FileSizeBytes = reply.AttachmentSizeBytes,
+        ContentType = ResolveContentType(reply.AttachmentFileName, reply.AttachmentContentType),
+        SubmittedByName = reply.AuthorName,
+        SubmittedAtUtc = reply.CreatedAtUtc,
+        PreviewKind = inspection.PreviewKind,
+        CodeLanguage = inspection.DetectedLanguage?.Key ?? reply.CodeLanguage,
+        CodeLanguageDisplayName = inspection.DetectedLanguage?.DisplayName,
+        ContentUrl = $"/api/threads/replies/{replyId}/content",
+        ZipEntryUrlPrefix = $"/api/threads/replies/{replyId}",
+        PdfPreview = inspection.PdfPreview,
+        DocxPreview = inspection.DocxPreview,
+        ZipEntries = inspection.ZipEntries,
+        ContentText = inspection.ContentText
+    });
+});
+
+api.MapGet("/threads/replies/{replyId:guid}/zip-entry", async (
+    Guid replyId,
+    string path,
+    IGatedTaskRepository repo,
+    IProofStorage storage,
+    CancellationToken ct) =>
+{
+    var reply = await repo.GetThreadReplyByIdAsync(replyId, ct)
+        ?? throw new ResourceNotFoundException($"Thread reply '{replyId}' was not found.");
+
+    if (string.IsNullOrWhiteSpace(reply.AttachmentStoredPath) ||
+        !string.Equals(Path.GetExtension(reply.AttachmentFileName), ".zip", StringComparison.OrdinalIgnoreCase))
+    {
+        throw new DomainValidationException("The specified reply attachment is not a ZIP archive.");
+    }
+
+    await using var zipStream = await storage.OpenReadAsync(reply.AttachmentStoredPath, ct);
+    var preview = await ZipArchiveInspector.ReadEntryPreviewAsync(zipStream, path, ct);
+    var encodedPath = Uri.EscapeDataString(preview.FullPath);
+
+    return Results.Ok(new
+    {
+        preview.FullPath,
+        preview.Name,
+        preview.UncompressedBytes,
+        preview.PreviewKind,
+        preview.Language,
+        preview.LanguageDisplayName,
+        preview.ContentText,
+        preview.DocxPreview,
+        preview.PdfPreview,
+        ContentUrl = preview.PreviewKind is "image" or "pdf"
+            ? $"/api/threads/replies/{replyId}/zip-entry/content?path={encodedPath}"
+            : null
+    });
+});
+
+api.MapGet("/threads/replies/{replyId:guid}/zip-entry/content", async (
+    Guid replyId,
+    string path,
+    HttpResponse response,
+    IGatedTaskRepository repo,
+    IProofStorage storage,
+    CancellationToken ct) =>
+{
+    var reply = await repo.GetThreadReplyByIdAsync(replyId, ct)
+        ?? throw new ResourceNotFoundException($"Thread reply '{replyId}' was not found.");
+
+    if (string.IsNullOrWhiteSpace(reply.AttachmentStoredPath) ||
+        !string.Equals(Path.GetExtension(reply.AttachmentFileName), ".zip", StringComparison.OrdinalIgnoreCase))
+    {
+        throw new DomainValidationException("The specified reply attachment is not a ZIP archive.");
+    }
+
+    await using var zipStream = await storage.OpenReadAsync(reply.AttachmentStoredPath, ct);
+    var (entryStream, fileName, contentType) = await ZipArchiveInspector.ReadEntryBinaryAsync(zipStream, path, ct);
+    response.Headers.ContentDisposition = $"inline; filename=\"{fileName.Replace("\"", "_")}\"";
+    return Results.Stream(entryStream, contentType);
+});
+
+api.MapDelete("/threads/replies/{replyId:guid}", async (
+    Guid replyId,
+    IGatedTaskRepository repo,
+    IProofStorage storage,
+    CancellationToken ct) =>
+{
+    var deletedPath = await repo.DeleteThreadReplyAsync(replyId, ct);
+    if (!string.IsNullOrWhiteSpace(deletedPath))
+    {
+        await storage.DeleteFileAsync(deletedPath, ct);
+    }
     return Results.NoContent();
 });
 
@@ -1871,10 +2170,15 @@ static object MapTaskSummaryDto(GroupTask t, TaskCompletionEvaluation eval) => n
     }
 };
 
-static object MapTaskDetailDto(GroupTask t, ProjectGroup group, TaskCompletionEvaluation eval)
+static object MapTaskDetailDto(
+    GroupTask t,
+    ProjectGroup group,
+    TaskCompletionEvaluation eval,
+    IReadOnlyDictionary<Guid, int>? threadReplyCounts = null)
 {
     var membersById = group.Members.ToDictionary(m => m.Id);
     var evalByReqId = eval.Evaluations.ToDictionary(e => e.RequirementId);
+    var replyCounts = threadReplyCounts ?? new Dictionary<Guid, int>();
 
     return new
     {
@@ -1988,7 +2292,83 @@ static object MapTaskDetailDto(GroupTask t, ProjectGroup group, TaskCompletionEv
             ContentUrl = s.ArtifactType == ProofArtifactType.File ? $"/api/proofs/{s.Id}/content?inline=true" : null,
             DownloadUrl = s.ArtifactType == ProofArtifactType.File ? $"/api/submissions/{s.Id}/download" : null
         }),
-        TimelineEvents = t.TimelineEvents
+        TimelineEvents = t.TimelineEvents.Select(ev => new
+        {
+            ev.Id,
+            ev.GroupId,
+            ev.TaskId,
+            ev.ActorMemberId,
+            ev.ActorName,
+            ev.EventType,
+            ev.Summary,
+            ev.MetadataJson,
+            ev.CreatedAtUtc,
+            ReplyCount = replyCounts.GetValueOrDefault(ev.Id)
+        })
+    };
+}
+
+static object MapAnnotationDto(ProofAnnotation a, int replyCount = 0) => new
+{
+    a.Id,
+    a.SubmissionId,
+    a.TaskId,
+    a.AuthorMemberId,
+    a.AuthorName,
+    a.AnnotationKind,
+    a.HighlightColor,
+    a.SelectedText,
+    a.PageOrBlockIndex,
+    a.StartOffset,
+    a.EndOffset,
+    a.CommentBody,
+    a.CreatedAtUtc,
+    ReplyCount = replyCount
+};
+
+static object MapThreadReplyDto(CommentThreadReply r)
+{
+    var ext = Path.GetExtension(r.AttachmentFileName ?? string.Empty).ToLowerInvariant();
+    string? previewKind = null;
+    if (!string.IsNullOrWhiteSpace(r.AttachmentFileName))
+    {
+        previewKind = ext switch
+        {
+            ".pdf" => "pdf",
+            ".docx" => "docx",
+            ".zip" => "zip",
+            ".png" or ".jpg" or ".jpeg" or ".webp" or ".gif" => "image",
+            _ when CodeLanguageDetector.IsCodeOrTextExtension(ext) => "code",
+            _ => "binary"
+        };
+    }
+
+    return new
+    {
+        r.Id,
+        r.ThreadRootId,
+        r.ThreadKind,
+        r.TaskId,
+        r.SubmissionId,
+        r.AuthorMemberId,
+        r.AuthorName,
+        r.MessageBody,
+        r.AttachmentFileName,
+        r.AttachmentContentType,
+        r.AttachmentSizeBytes,
+        r.CodeLanguage,
+        LanguageDisplayName = !string.IsNullOrWhiteSpace(r.CodeLanguage)
+            ? CodeLanguageDetector.GetDisplayName(r.CodeLanguage)
+            : (!string.IsNullOrWhiteSpace(r.AttachmentFileName) && CodeLanguageDetector.IsCodeOrTextExtension(ext)
+                ? CodeLanguageDetector.Detect(r.AttachmentFileName, null).DisplayName
+                : null),
+        PreviewKind = previewKind,
+        AttachmentUrl = !string.IsNullOrWhiteSpace(r.AttachmentStoredPath) ? $"/api/threads/replies/{r.Id}/content" : null,
+        AttachmentInspectUrl = !string.IsNullOrWhiteSpace(r.AttachmentStoredPath) ? $"/api/threads/replies/{r.Id}/inspect" : null,
+        r.LinkedTaskId,
+        r.LinkedRequirementId,
+        r.LinkedModuleTitle,
+        r.CreatedAtUtc
     };
 }
 
@@ -2219,6 +2599,15 @@ internal sealed record CreateAnnotationRequest(
     int? EndOffset,
     string? CommentBody);
 internal sealed record CreateTimelineNoteRequest(string Summary, Guid? ActorMemberId);
+internal sealed record CreateThreadReplyRequest(
+    Guid TaskId,
+    Guid? SubmissionId,
+    string? ThreadKind,
+    string? MessageBody,
+    Guid? LinkedTaskId,
+    Guid? LinkedRequirementId,
+    string? LinkedModuleTitle,
+    Guid? AuthorMemberId);
 internal sealed record UpdateGroupBackgroundRequest(string? PresetKey);
 internal sealed record RegisterRequest(string FullName, string Email, string Password, string? Role = null);
 internal sealed record LoginRequest(string Email, string Password);
