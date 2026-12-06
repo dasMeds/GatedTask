@@ -22,16 +22,6 @@
         <div class="auth-overview-brand">GatedTask</div>
         <h1 id="authOverviewTitle">Teamwork that gets all the way to done.</h1>
         <p class="auth-overview-intro">Keep group submissions complete, clear, and ready to verify.</p>
-        <div class="auth-overview-points">
-          <article>
-            <span class="auth-overview-kicker">Purpose</span>
-            <p>Prevent incomplete group submissions with requirement-gated task completion.</p>
-          </article>
-          <article>
-            <span class="auth-overview-kicker">Goal</span>
-            <p>Make student and team accountability easier with proof checks, timelines, and contextual feedback.</p>
-          </article>
-        </div>
       </section>
 
       <div class="auth-card surface-card">
@@ -90,14 +80,6 @@
             </span>
           </label>
           <p id="registerConfirmFeedback" class="password-feedback" aria-live="polite"></p>
-          <label class="field-label">Workspace role
-            <select name="role" class="select-input">
-              <option value="Contributor">Contributor</option>
-              <option value="Developer">Developer</option>
-              <option value="Reviewer">Reviewer</option>
-              <option value="Lead">Lead</option>
-            </select>
-          </label>
           <button type="submit" class="btn btn-primary">Create Account</button>
         </form>
       </div>
@@ -232,7 +214,6 @@
                 <div class="action-overflow-menu">
                   <button id="btnEditGroup" class="btn-ghost btn-xs" type="button">Edit space</button>
                   <button id="btnDeleteGroup" class="btn-ghost btn-xs btn-danger-text" type="button">Delete space</button>
-                  <button id="btnAddMember" class="btn btn-secondary btn-xs" type="button">+ Add Member</button>
                 </div>
               </details>
             </div>
@@ -243,6 +224,10 @@
                 <h3 class="rail-heading">Team</h3>
               </div>
               <ul id="memberList" class="member-list"></ul>
+              <button id="btnAddMember" class="member-add-btn" type="button">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.8" /><path d="M12 8v8M8 12h8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" /></svg>
+                <span>Add member</span>
+              </button>
             </div>
           </section>
 
@@ -406,6 +391,9 @@
               <select id="calMonthSelect" class="select-input" aria-label="Calendar month"></select>
               <label class="visually-hidden" for="calYearSelect">Calendar year</label>
               <select id="calYearSelect" class="select-input" aria-label="Calendar year"></select>
+              <label class="visually-hidden" for="calendarDateJump">Jump to date</label>
+              <input id="calendarDateJump" class="text-input calendar-date-jump" type="text" inputmode="numeric" placeholder="YYYY-MM-DD or MM/DD/YYYY" autocomplete="off" aria-label="Jump to date" />
+              <button id="btnCalendarDateJump" class="btn btn-secondary btn-sm" type="button">Go</button>
             </span>
           </div>
 
@@ -421,9 +409,7 @@
 
         <div class="calendar-layout">
           <div class="surface-card calendar-board">
-            <div class="calendar-weekdays">
-              <span>Sun</span><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span>
-            </div>
+            <div id="calendarWeekdays" class="calendar-weekdays"></div>
             <div id="calendarGrid" class="calendar-grid"></div>
           </div>
 
@@ -443,7 +429,7 @@
         <div class="spaces-view-header surface-card">
           <div>
             <h2 class="section-title">Project Spaces</h2>
-            <p class="section-subtitle">Manage team tiles, square thumbnails, and jump straight into any Space.</p>
+            <p class="section-subtitle">Manage your spaces and jump straight into any team workspace.</p>
           </div>
           <button id="btnSpacesViewNew" class="btn btn-primary btn-sm" type="button">+ New Space</button>
         </div>

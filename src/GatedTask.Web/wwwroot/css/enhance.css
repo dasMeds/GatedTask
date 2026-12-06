@@ -528,8 +528,58 @@ kbd.gt-key {
 .settings-checklist input { accent-color: var(--accent-primary); }
 .settings-section .form-stack { gap: 10px; }
 .settings-section .field-label { font-size: 11.5px; }
+.settings-tabs { display: flex; gap: 5px; margin-bottom: 14px; padding-bottom: 8px; overflow-x: auto; border-bottom: 1px solid var(--border-subtle); }
+.settings-tab { flex: 0 0 auto; padding: 8px 10px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--text-secondary); font: 600 11px var(--font-sans); cursor: pointer; }
+.settings-tab:hover, .settings-tab.active { border-color: var(--border-default); background: var(--bg-subtle); color: var(--accent-primary); }
+.settings-panel { display: none; }
+.settings-panel.active { display: grid; gap: 14px; }
+.settings-panel .settings-grid { margin: 0; }
+.settings-session-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 14px; padding: 12px 14px; border: 1px solid var(--border-default); border-radius: 10px; background: var(--bg-subtle); }
+.settings-session-row > div { display: grid; gap: 2px; min-width: 0; }
+.settings-session-row span { color: var(--text-secondary); font-size: 11px; overflow-wrap: anywhere; }
+.settings-alert-options { margin-top: 8px; padding-top: 10px; border-top: 1px solid var(--border-subtle); }
 .topbar-controls { flex-wrap: nowrap; }
 .rail-footer:empty { display: none; }
+
+.space-directory-card { padding: 0; gap: 0; overflow: hidden; }
+.space-card-cover { position: relative; display: flex; min-height: 160px; flex-direction: column; justify-content: space-between; padding: 15px; background-position: center; background-size: cover; color: #fff; }
+.space-card-cover::after { position: absolute; inset: 0; content: ""; background: linear-gradient(180deg, rgba(15,23,42,.08), rgba(15,23,42,.2) 44%, rgba(15,23,42,.76)); pointer-events: none; }
+.space-cover-heading, .space-card-cover h3 { position: relative; z-index: 1; }
+.space-cover-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.space-cover-code, .space-cover-active { padding: 4px 8px; border: 1px solid rgba(255,255,255,.32); border-radius: 999px; background: rgba(15,23,42,.42); color: #fff; font-size: 10px; font-weight: 700; }
+.space-card-cover h3 { margin: auto 0 0; padding-top: 18px; font-size: 18px; line-height: 1.25; text-shadow: 0 1px 5px rgba(0,0,0,.4); }
+.space-directory-content { display: grid; gap: 4px; padding: 12px 14px 0; }
+.space-directory-content .meta-text, .space-directory-content .group-desc { margin: 0; }
+.space-directory-actions { padding: 12px 14px 14px; }
+
+.member-add-btn { display: inline-flex; align-items: center; gap: 8px; margin: 9px 0 0 5px; padding: 6px 8px; border: 0; border-radius: 8px; background: transparent; color: var(--text-secondary); font: 600 11.5px var(--font-sans); cursor: pointer; }
+.member-add-btn svg { width: 18px; height: 18px; }
+.member-add-btn:hover { background: var(--bg-hover); color: var(--accent-primary); }
+
+.calendar-date-jump { width: 172px; min-height: 34px; padding: 6px 9px; font-size: 11px; }
+.calendar-toolbar { flex-wrap: wrap; }
+.calendar-jump-controls { flex-wrap: wrap; }
+.calendar-grid { grid-auto-rows: minmax(116px, auto); }
+
+.doc-highlight { border-bottom: 2px solid var(--annotation-color, #f59e0b); }
+.code-viewer .doc-highlight { border-bottom-color: var(--annotation-color, #f59e0b); }
+
+.tutorial-overlay { position: fixed; z-index: 5000; inset: 0; pointer-events: none; }
+.tutorial-shield { position: fixed; z-index: 1; background: rgba(8,15,30,.56); backdrop-filter: blur(7px); -webkit-backdrop-filter: blur(7px); pointer-events: auto; cursor: pointer; }
+.tutorial-target-hitarea { position: fixed; z-index: 2; border-radius: 10px; cursor: pointer; pointer-events: auto; }
+.tutorial-focus-ring { position: fixed; z-index: 3; border: 2px solid var(--accent-primary); border-radius: 10px; box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-primary) 28%, transparent), 0 0 22px color-mix(in srgb, var(--accent-primary) 45%, transparent); pointer-events: none; }
+.tutorial-arrow { position: fixed; z-index: 4; inset: 0; width: 100%; height: 100%; overflow: visible; color: var(--accent-primary); pointer-events: none; }
+.tutorial-arrow path:not([fill]) { fill: none; stroke: currentColor; stroke-width: 3; marker-end: url(#tutorialArrowHead); }
+.tutorial-card { position: fixed; z-index: 5; width: min(340px, calc(100vw - 24px)); padding: 16px; border: 1px solid var(--border-default); border-radius: 14px; background: var(--bg-elevated); color: var(--text-primary); box-shadow: var(--shadow-modal); pointer-events: auto; cursor: pointer; }
+.tutorial-card-top, .tutorial-card-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.tutorial-step-count { color: var(--accent-primary); font-size: 10px; font-weight: 800; letter-spacing: .08em; }
+.tutorial-skip { border: 0; background: transparent; color: var(--text-secondary); font: 600 11px var(--font-sans); cursor: pointer; }
+.tutorial-card h2 { margin: 12px 0 5px; font-size: 17px; }
+.tutorial-card p { margin: 0 0 14px; color: var(--text-secondary); font-size: 12px; line-height: 1.55; }
+.tutorial-card-actions { justify-content: flex-end; }
+html[data-density="compact"] .member-item { padding-block: 2px; }
+html[data-density="compact"] .task-list-item { padding-block: 5px; }
+html[data-density="compact"] .calendar-day { min-height: 96px; }
 
 @media (max-width: 900px) {
   .auth-layout { grid-template-columns: minmax(0, 1fr) minmax(320px, 400px); gap: 24px; }
@@ -544,6 +594,7 @@ kbd.gt-key {
   .auth-overview-intro { margin-bottom: 0; font-size: 13px; }
   .auth-screen { padding: 22px 14px; }
   .settings-grid { grid-template-columns: 1fr; }
+  .calendar-date-jump { width: 150px; }
   .topbar-controls { gap: 4px; }
 }
 

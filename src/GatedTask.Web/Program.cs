@@ -130,6 +130,11 @@ api.MapPost("/auth/register", async (
     IGatedTaskRepository repo,
     CancellationToken ct) =>
 {
+    if (!PasswordPolicy.IsValid(req.Password))
+    {
+        return Results.BadRequest(new ApiErrorResponse("VALIDATION_ERROR", PasswordPolicy.ErrorMessage));
+    }
+
     var passwordHash = PasswordHasher.Hash(req.Password);
     var user = UserAccount.Register(req.FullName, req.Email, passwordHash, req.Role ?? "Contributor");
     await repo.CreateUserAsync(user, ct);
@@ -150,6 +155,11 @@ api.MapPost("/auth/password", async (
     if (httpContext.Items["CurrentUser"] is not UserAccount currentUser)
     {
         return Results.Json(new ApiErrorResponse("UNAUTHORIZED", "Authentication required."), statusCode: StatusCodes.Status401Unauthorized);
+    }
+
+    if (!PasswordPolicy.IsValid(req.NewPassword))
+    {
+        return Results.BadRequest(new ApiErrorResponse("VALIDATION_ERROR", PasswordPolicy.ErrorMessage));
     }
 
     if (!PasswordHasher.Verify(req.CurrentPassword ?? string.Empty, currentUser.PasswordHash))

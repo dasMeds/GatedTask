@@ -3,7 +3,14 @@
   "use strict";
 
   const THEME_STORAGE_KEY = "gatedtask.theme";
+  const SUPPORTED_NOTIFICATION_LEADS = [1, 12, 24, 48];
   const DEFAULT_NOTIFICATION_LEADS = [24, 12, 1];
+  const TUTORIAL_STEPS = [
+    { selector: "#spaceSwitcherBtn", title: "Choose your team space", body: "Switch between project spaces and keep each team’s work together." },
+    { selector: "#btnNewTask", title: "Create a task", body: "Give work a clear owner, deadline, and requirements before proof is submitted." },
+    { selector: "#navCalendar", title: "Plan the timeline", body: "Use the calendar to see dated work, jump to a date, and spot unscheduled tasks." },
+    { selector: "#btnSettings", title: "Make GatedTask yours", body: "Set your profile, appearance, notification preferences, and calendar defaults here." }
+  ];
   const HIGHLIGHT_PALETTE = [
     { name: "Amber", hex: "#f59e0b" },
     { name: "Emerald", hex: "#10b981" },
@@ -68,7 +75,8 @@
     notifications: [],
     commentEventIds: [],
     commentNotificationsInitialized: false,
-    notificationTimer: null
+    notificationTimer: null,
+    tutorialCleanup: null
   };
 
   const el = {
@@ -123,6 +131,7 @@
     groupStatusChart: document.getElementById("groupStatusChart"),
     groupChartLegend: document.getElementById("groupChartLegend"),
     memberList: document.getElementById("memberList"),
+    btnAddMember: document.getElementById("btnAddMember"),
     taskCountBadge: document.getElementById("taskCountBadge"),
     statusFilterBar: document.getElementById("statusFilterBar"),
     taskList: document.getElementById("taskList"),
@@ -160,6 +169,9 @@
     calMonthTitle: document.getElementById("calMonthTitle"),
     calMonthSelect: document.getElementById("calMonthSelect"),
     calYearSelect: document.getElementById("calYearSelect"),
+    calendarDateJump: document.getElementById("calendarDateJump"),
+    btnCalendarDateJump: document.getElementById("btnCalendarDateJump"),
+    calendarWeekdays: document.getElementById("calendarWeekdays"),
     calStatusFilterBar: document.getElementById("calStatusFilterBar"),
     calendarGrid: document.getElementById("calendarGrid"),
     unscheduledCountBadge: document.getElementById("unscheduledCountBadge"),
@@ -210,6 +222,7 @@
     const normalized = theme === "dark" ? "dark" : "light";
     document.documentElement.setAttribute("data-theme", normalized);
     localStorage.setItem(THEME_STORAGE_KEY, normalized);
+    if (state.currentUser) saveUserPreferences({ appearance: normalized });
 
     if (normalized === "dark") {
       el.themeIcon.textContent = "☀";
@@ -224,18 +237,38 @@
     if (settingsTheme) settingsTheme.value = normalized;
   }
 
+  function applyDensity(density) {
+    document.documentElement.dataset.density = density === "compact" ? "compact" : "comfortable";
+  }
+
   function getUserPreferences() {
     const userId = state.currentUser?.id;
-    if (!userId) return { deadlineLeads: DEFAULT_NOTIFICATION_LEADS.slice() };
+    const defaults = {
+      deadlineLeads: DEFAULT_NOTIFICATION_LEADS.slice(),
+      notifyComments: true,
+      notifyVerifications: true,
+      density: "comfortable",
+      dateFormat: "YYYY-MM-DD",
+      weekStartsOn: "sunday",
+      defaultView: "workspace"
+    };
+    if (!userId) return defaults;
     try {
       const saved = JSON.parse(localStorage.getItem(`gatedtask.preferences.${userId}`) || "{}");
       const deadlineLeads = Array.isArray(saved.deadlineLeads)
-        ? saved.deadlineLeads.filter((hours) => DEFAULT_NOTIFICATION_LEADS.includes(Number(hours))).map(Number)
+        ? saved.deadlineLeads.filter((hours) => SUPPORTED_NOTIFICATION_LEADS.includes(Number(hours))).map(Number)
         : DEFAULT_NOTIFICATION_LEADS.slice();
-      return { ...saved, deadlineLeads };
+      return { ...defaults, ...saved, deadlineLeads };
     } catch {
-      return { deadlineLeads: DEFAULT_NOTIFICATION_LEADS.slice() };
+      return defaults;
     }
+  }
+
+  function saveUserPreferences(updates) {
+    if (!state.currentUser) return getUserPreferences();
+    const preferences = { ...getUserPreferences(), ...updates };
+    localStorage.setItem(`gatedtask.preferences.${state.currentUser.id}`, JSON.stringify(preferences));
+    return preferences;
   }
 
   function getNotificationStorageKey() {
@@ -319,6 +352,7 @@
   }
 
   async function refreshCommentNotifications() {
+    const preferences = getUserPreferences();
     const tasks = state.allGroupTasks.slice(0, 100);
     const timelines = await Promise.all(tasks.map(async (task) => ({
       task,
@@ -326,8 +360,10 @@
     })));
     const found = [];
     timelines.forEach(({ task, events }) => {
-      (events || []).filter((event) => event.eventType === "ProofCommented" &&
-        event.actorName !== state.currentUser?.fullName).forEach((event) => found.push({ task, event }));
+      (events || []).filter((event) =>
+        ["ProofCommented", "ProofVerified", "ProofRejected"].includes(event.eventType) &&
+        event.actorName !== state.currentUser?.fullName
+      ).forEach((event) => found.push({ task, event }));
     });
 
     const storedIds = state.commentEventIds;
@@ -337,6 +373,9 @@
     } else {
       found.forEach(({ task, event }) => {
         if (state.commentEventIds.includes(event.id)) return;
+        state.commentEventIds.push(event.id);
+        const isComment = event.eventType === "ProofCommented";
+        if ((isComment && !preferences.notifyComments) || (!isComment && !preferences.notifyVerifications)) return;
         let metadata = {};
         try {
           metadata = JSON.parse(event.metadataJson || "{}");
@@ -345,14 +384,17 @@
         }
         addNotification({
           id: `comment:${event.id}`,
-          kind: "comment",
-          title: "New review comment",
-          body: `A teammate commented on #${task.taskNumber} ${task.title}.`,
+          kind: isComment ? "comment" : "verification",
+          title: isComment
+            ? "New review comment"
+            : event.eventType === "ProofVerified" ? "Proof verified" : "Changes requested",
+          body: isComment
+            ? `A teammate commented on #${task.taskNumber} ${task.title}.`
+            : `A teammate updated the proof for #${task.taskNumber} ${task.title}.`,
           taskId: task.id,
           submissionId: metadata.submissionId || null,
           createdAtUtc: event.createdAtUtc
         });
-        state.commentEventIds.push(event.id);
       });
       state.commentEventIds = Array.from(new Set(state.commentEventIds)).slice(-300);
     }
@@ -451,6 +493,36 @@
       return null;
     }
     return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+  }
+
+  function selectYearOption(select, year) {
+    const value = String(year);
+    if (!Array.from(select.options).some((option) => option.value === value)) {
+      const option = document.createElement("option");
+      option.value = value;
+      option.textContent = value;
+      const nextOption = Array.from(select.options).find((candidate) => Number(candidate.value) > year);
+      select.insertBefore(option, nextOption || null);
+    }
+    select.value = value;
+  }
+
+  function formatDateInputForUser(value) {
+    const isoDate = normalizeDateInput(value);
+    if (!isoDate || getUserPreferences().dateFormat !== "MM/DD/YYYY") return isoDate;
+    const [year, month, day] = isoDate.split("-");
+    return `${month}/${day}/${year}`;
+  }
+
+  function updateDateFormatInputs() {
+    const format = getUserPreferences().dateFormat;
+    const placeholder = format === "MM/DD/YYYY"
+      ? "MM/DD/YYYY or YYYY-MM-DD"
+      : "YYYY-MM-DD or MM/DD/YYYY";
+    if (el.calendarDateJump) el.calendarDateJump.placeholder = placeholder;
+    document.querySelectorAll('[name="dueDateUtc"]').forEach((input) => {
+      input.placeholder = placeholder;
+    });
   }
 
   const LANG_EXT_MAP = {
@@ -938,7 +1010,10 @@
     const relevant = annotations.filter((a) =>
       a.annotationKind === "highlight" &&
       a.selectedText &&
-      (blockIndex === null || a.pageOrBlockIndex === blockIndex || a.pageOrBlockIndex === null)
+      (blockIndex === null ||
+        a.pageOrBlockIndex === blockIndex ||
+        (a.fileType === "pdf" && a.pageOrBlockIndex === blockIndex + 1) ||
+        a.pageOrBlockIndex === null)
     );
 
     const ranges = [];
@@ -1326,6 +1401,7 @@
             <button class="btn-ghost btn-xs btn-danger-text" data-remove-member="${m.id}" type="button" title="Remove member">Remove</button>
           </li>
         `).join("");
+    el.btnAddMember.setAttribute("aria-label", `Add a member to ${group.name}`);
 
     el.memberList.querySelectorAll("[data-remove-member]").forEach((btn) => {
       btn.addEventListener("click", async () => {
@@ -2251,12 +2327,15 @@
     if (pages.length === 0) {
       return `<div class="pdf-page-card"><p class="muted-text">No extractable text layer found. Switch to Original PDF view to read scanned/vector pages.</p></div>`;
     }
-    return pages.map((page) => `
-      <div class="pdf-page-card" data-block-idx="${page.pageNumber}">
+    return pages.map((page) => {
+      const pageIndex = Math.max(0, Number(page.pageNumber) - 1);
+      return `
+      <div class="pdf-page-card" data-block-idx="${pageIndex}">
         <div class="pdf-page-label">Page ${page.pageNumber} of ${pdfPreview.pageCount}</div>
-        <p class="pdf-page-text">${applyTextHighlights(page.text, annotations, page.pageNumber)}</p>
+        <p class="pdf-page-text">${applyTextHighlights(page.text, annotations, pageIndex)}</p>
       </div>
-    `).join("");
+    `;
+    }).join("");
   }
 
   function renderCodeLinesHtml(text) {
@@ -3350,18 +3429,18 @@
     let thumbObjectUrl = null;
     const initialThumbUrl = resolveSpaceThumbnailUrl(existingGroup);
 
-    openModal(isEdit ? "Edit project space" : "Create project space", `
+    openModal(isEdit ? "Edit project space cover" : "Create project space", `
       <form id="groupForm" class="form-stack">
         <div class="modal-attachment-box">
-          <label class="field-label">Space square thumbnail (optional — .png, .jpg, .jpeg, .webp)
+          <label class="field-label">Space cover photo (optional — .png, .jpg, .jpeg, .webp)
             <input id="groupThumbInput" type="file" class="text-input" accept=".png,.jpg,.jpeg,.webp,.gif" />
           </label>
           <div id="groupThumbPreviewRow" class="cover-thumb-preview ${initialThumbUrl ? "" : "hidden"}">
             <div style="display:flex;align-items:center;gap:10px;min-width:0;">
-              <img id="groupThumbImg" src="${escapeHtml(initialThumbUrl || "")}" alt="Space thumbnail preview" style="width:48px;height:48px;border-radius:10px;" />
-              <span id="groupThumbMeta" class="meta-text">${initialThumbUrl ? "Current space thumbnail" : ""}</span>
+              <img id="groupThumbImg" src="${escapeHtml(initialThumbUrl || "")}" alt="Space cover preview" style="width:96px;height:54px;border-radius:8px;object-fit:cover;" />
+              <span id="groupThumbMeta" class="meta-text">${initialThumbUrl ? "Current space cover photo" : ""}</span>
             </div>
-            <button id="btnRemoveGroupThumb" type="button" class="btn btn-secondary btn-xs">Remove thumbnail</button>
+            <button id="btnRemoveGroupThumb" type="button" class="btn btn-secondary btn-xs">Remove cover</button>
           </div>
         </div>
         <label class="field-label">Space name *
@@ -3408,7 +3487,7 @@
           thumbRow.classList.remove("hidden");
         } else if (!removeExistingThumb && initialThumbUrl) {
           thumbImg.src = initialThumbUrl;
-          thumbMeta.textContent = "Current space thumbnail";
+          thumbMeta.textContent = "Current space cover photo";
           thumbRow.classList.remove("hidden");
         } else {
           thumbImg.src = "";
@@ -3422,7 +3501,7 @@
         if (!picked) return;
         const ext = picked.name.includes(".") ? picked.name.slice(picked.name.lastIndexOf(".")).toLowerCase() : "";
         if (![".png", ".jpg", ".jpeg", ".webp", ".gif"].includes(ext)) {
-          showToast("Thumbnail must be .png, .jpg, .jpeg, .webp, or .gif.", "error");
+          showToast("Cover photo must be .png, .jpg, .jpeg, .webp, or .gif.", "error");
           thumbInput.value = "";
           return;
         }
@@ -4055,6 +4134,23 @@
       years.push(`<option value="${year}">${year}</option>`);
     }
     el.calYearSelect.innerHTML = years.join("");
+    el.calendarDateJump.placeholder = getUserPreferences().dateFormat === "MM/DD/YYYY"
+      ? "MM/DD/YYYY or YYYY-MM-DD"
+      : "YYYY-MM-DD or MM/DD/YYYY";
+    el.calendarDateJump.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        jumpToCalendarDate();
+      }
+    });
+    el.btnCalendarDateJump.addEventListener("click", jumpToCalendarDate);
+    el.calendarDateJump.addEventListener("blur", () => {
+      if (!el.calendarDateJump.value.trim()) return;
+      const normalized = normalizeDateInput(el.calendarDateJump.value);
+      if (normalized) {
+        el.calendarDateJump.value = formatDateInputForUser(normalized);
+      }
+    });
     el.calMonthSelect.addEventListener("change", () => {
       state.calendarMonth = Number(el.calMonthSelect.value);
       renderCalendarView();
@@ -4065,12 +4161,32 @@
     });
   }
 
+  function jumpToCalendarDate() {
+    const normalized = normalizeDateInput(el.calendarDateJump.value);
+    if (!normalized) {
+      showToast("Enter a valid date as YYYY-MM-DD or MM/DD/YYYY.", "error");
+      el.calendarDateJump.focus();
+      return;
+    }
+    const [year, month] = normalized.split("-").map(Number);
+    state.calendarYear = year;
+    state.calendarMonth = month - 1;
+    selectYearOption(el.calYearSelect, year);
+    el.calendarDateJump.value = formatDateInputForUser(normalized);
+    renderCalendarView();
+  }
+
   /** Renders the ClickUp-style monthly Calendar view placing dated tasks on calendar cells + unscheduled tray. */
   function renderCalendarView() {
     const year = state.calendarYear;
     const month = state.calendarMonth;
     el.calMonthSelect.value = String(month);
-    el.calYearSelect.value = String(year);
+    selectYearOption(el.calYearSelect, year);
+    const preferences = getUserPreferences();
+    const weekStartsOn = preferences.weekStartsOn === "monday" ? 1 : 0;
+    const weekDays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    el.calendarWeekdays.innerHTML = Array.from({ length: 7 }, (_, index) =>
+      `<span>${weekDays[(weekStartsOn + index) % 7]}</span>`).join("");
 
     const tasksSource = state.calendarStatusFilter
       ? state.allGroupTasks.filter((t) => t.status === state.calendarStatusFilter)
@@ -4090,9 +4206,9 @@
     });
 
     const firstOfMonth = new Date(Date.UTC(year, month, 1));
-    const startOffset = firstOfMonth.getUTCDay();
+    const startOffset = (firstOfMonth.getUTCDay() - weekStartsOn + 7) % 7;
     const daysInMonth = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
-    const totalCells = Math.ceil((startOffset + daysInMonth) / 7) * 7;
+    const totalCells = 42;
 
     const today = new Date();
     const todayIso = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
@@ -4179,22 +4295,25 @@
       const taskCount = g.id === state.selectedGroupId ? state.allGroupTasks.length : (g.taskCount ?? 0);
       const memberCount = (g.members || []).length;
       const isActive = g.id === state.selectedGroupId;
+      const coverUrl = resolveSpaceThumbnailUrl(g);
+      const coverStyle = coverUrl
+        ? `background-image:linear-gradient(180deg,rgba(15,23,42,.06),rgba(15,23,42,.78)),url('${escapeHtml(coverUrl)}')`
+        : `background-color:${resolveSpaceTileColor(g)};background-image:linear-gradient(145deg,${resolveSpaceTileColor(g)},rgba(15,23,42,.68))`;
       return `
         <article class="surface-card space-directory-card">
-          <div class="space-directory-top">
-            ${renderSpaceThumbHtml(g, "space-thumb-lg")}
-            <div style="min-width:0;flex:1;">
-              <div class="space-meta-row">
-                <span class="course-tag">${escapeHtml(g.courseCode)}</span>
-                ${isActive ? `<span class="req-state verified">Active</span>` : ""}
-              </div>
-              <h3 class="group-title" style="margin-top:4px;">${escapeHtml(g.name)}</h3>
-              <p class="meta-text" style="margin:2px 0 0;">${taskCount} ${taskCount === 1 ? "task" : "tasks"} · ${memberCount} ${memberCount === 1 ? "member" : "members"}</p>
+          <div class="space-card-cover" style="${coverStyle}" role="img" aria-label="Cover photo for ${escapeHtml(g.name)}">
+            <div class="space-cover-heading">
+              <span class="space-cover-code">${escapeHtml(g.courseCode)}</span>
+              ${isActive ? `<span class="space-cover-active">Active</span>` : ""}
             </div>
+            <h3>${escapeHtml(g.name)}</h3>
           </div>
-          ${g.description ? `<p class="group-desc">${escapeHtml(g.description)}</p>` : ""}
+          <div class="space-directory-content">
+            <p class="meta-text">${taskCount} ${taskCount === 1 ? "task" : "tasks"} · ${memberCount} ${memberCount === 1 ? "member" : "members"}</p>
+            ${g.description ? `<p class="group-desc">${escapeHtml(g.description)}</p>` : ""}
+          </div>
           <div class="space-directory-actions">
-            <button type="button" class="btn btn-secondary btn-xs" data-dir-edit="${g.id}">Edit &amp; Thumbnail</button>
+            <button type="button" class="btn btn-secondary btn-xs" data-dir-edit="${g.id}">Edit Cover</button>
             <button type="button" class="btn btn-primary btn-xs" data-dir-open="${g.id}">Open Space</button>
           </div>
         </article>
@@ -4231,8 +4350,8 @@
       )).join("");
 
     const dueValue = existingTask?.dueDateUtc
-      ? existingTask.dueDateUtc.slice(0, 10)
-      : (defaultDueDate || "");
+      ? formatDateInputForUser(existingTask.dueDateUtc.slice(0, 10))
+      : (defaultDueDate ? formatDateInputForUser(defaultDueDate) : "");
     let pendingCoverFile = null;
     let removeExistingCover = false;
     let coverPreviewObjectUrl = null;
@@ -4262,7 +4381,7 @@
           <div class="field-label task-date-field">
             <label for="taskDueDateInput">Due date (optional)</label>
             <span class="date-input-row">
-              <input id="taskDueDateInput" name="dueDateUtc" type="text" inputmode="numeric" class="text-input" value="${dueValue}" placeholder="YYYY-MM-DD or MM/DD/YYYY" autocomplete="off" />
+              <input id="taskDueDateInput" name="dueDateUtc" type="text" inputmode="numeric" class="text-input" value="${dueValue}" placeholder="${getUserPreferences().dateFormat === "MM/DD/YYYY" ? "MM/DD/YYYY or YYYY-MM-DD" : "YYYY-MM-DD or MM/DD/YYYY"}" autocomplete="off" />
               <button id="btnOpenTaskDatePicker" class="btn btn-secondary btn-xs" type="button" aria-expanded="false" aria-controls="taskDatePickerPopover">Calendar</button>
             </span>
             <div id="taskDatePickerPopover" class="task-date-picker-popover hidden">
@@ -4391,7 +4510,7 @@
       const initialDueDate = normalizeDateInput(dueDateInput.value);
       const pickerDate = initialDueDate ? new Date(`${initialDueDate}T00:00:00Z`) : new Date();
       monthSelect.value = String(pickerDate.getUTCMonth());
-      yearSelect.value = String(pickerDate.getUTCFullYear());
+      selectYearOption(yearSelect, pickerDate.getUTCFullYear());
       const renderTaskDatePicker = () => {
         const year = Number(yearSelect.value);
         const month = Number(monthSelect.value);
@@ -4405,7 +4524,7 @@
         }).join("")}`;
         daysGrid.querySelectorAll("[data-task-date]").forEach((button) => {
           button.addEventListener("click", () => {
-            dueDateInput.value = button.dataset.taskDate;
+            dueDateInput.value = formatDateInputForUser(button.dataset.taskDate);
             datePicker.classList.add("hidden");
             openDatePicker.setAttribute("aria-expanded", "false");
           });
@@ -4415,10 +4534,10 @@
       dueDateInput.addEventListener("blur", () => {
         const normalized = normalizeDateInput(dueDateInput.value);
         if (normalized) {
-          dueDateInput.value = normalized;
+          dueDateInput.value = formatDateInputForUser(normalized);
           const parsed = new Date(`${normalized}T00:00:00Z`);
           monthSelect.value = String(parsed.getUTCMonth());
-          yearSelect.value = String(parsed.getUTCFullYear());
+          selectYearOption(yearSelect, parsed.getUTCFullYear());
           renderTaskDatePicker();
         }
       });
@@ -4911,10 +5030,152 @@
     });
   }
 
+  function startFirstSignInTutorial(replay = false) {
+    if (!state.currentUser) return;
+    if (state.tutorialCleanup) state.tutorialCleanup();
+    const storageKey = `gatedtask.tutorial.completed.${state.currentUser.id}`;
+    if (!replay && localStorage.getItem(storageKey) === "true") return;
+
+    let stepIndex = 0;
+    const overlay = document.createElement("div");
+    overlay.className = "tutorial-overlay";
+    overlay.setAttribute("role", "dialog");
+    overlay.setAttribute("aria-modal", "true");
+    overlay.setAttribute("aria-label", "GatedTask workspace walkthrough");
+    overlay.innerHTML = `
+      <div class="tutorial-shield" data-tutorial-advance></div>
+      <div class="tutorial-shield" data-tutorial-advance></div>
+      <div class="tutorial-shield" data-tutorial-advance></div>
+      <div class="tutorial-shield" data-tutorial-advance></div>
+      <div class="tutorial-target-hitarea" data-tutorial-advance></div>
+      <div class="tutorial-focus-ring" aria-hidden="true"></div>
+      <svg class="tutorial-arrow" aria-hidden="true" viewBox="0 0 100 100" preserveAspectRatio="none">
+        <defs><marker id="tutorialArrowHead" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3 z" fill="currentColor"></path></marker></defs>
+        <path></path>
+      </svg>
+      <section class="tutorial-card">
+        <div class="tutorial-card-top"><span class="tutorial-step-count"></span><button type="button" class="tutorial-skip">Skip tour</button></div>
+        <h2></h2><p></p>
+        <div class="tutorial-card-actions"><button type="button" class="btn btn-primary btn-sm tutorial-next">Next</button></div>
+      </section>
+    `;
+    document.body.appendChild(overlay);
+    const shields = Array.from(overlay.querySelectorAll(".tutorial-shield"));
+    const targetHitArea = overlay.querySelector(".tutorial-target-hitarea");
+    const focusRing = overlay.querySelector(".tutorial-focus-ring");
+    const arrow = overlay.querySelector(".tutorial-arrow");
+    const arrowPath = arrow.querySelector("path:not([fill])");
+    const card = overlay.querySelector(".tutorial-card");
+    let currentTarget = null;
+    let isCardBelowTarget = true;
+
+    const finish = () => {
+      localStorage.setItem(storageKey, "true");
+      window.removeEventListener("resize", updateLayout);
+      window.removeEventListener("scroll", updateLayout, true);
+      overlay.remove();
+      state.tutorialCleanup = null;
+    };
+    const advance = () => {
+      stepIndex += 1;
+      if (stepIndex >= TUTORIAL_STEPS.length) {
+        finish();
+      } else {
+        showStep();
+      }
+    };
+    const updateLayout = () => {
+      if (!currentTarget || !currentTarget.isConnected) return;
+      const rect = currentTarget.getBoundingClientRect();
+      const viewportWidth = document.documentElement.clientWidth;
+      const viewportHeight = document.documentElement.clientHeight;
+      const padding = 8;
+      const left = Math.max(4, rect.left - padding);
+      const top = Math.max(4, rect.top - padding);
+      const width = Math.min(viewportWidth - left, rect.width + padding * 2);
+      const height = Math.min(viewportHeight - top, rect.height + padding * 2);
+      const right = left + width;
+      const bottom = top + height;
+      const areas = [
+        { left: 0, top: 0, width: viewportWidth, height: top },
+        { left: 0, top, width: left, height },
+        { left: right, top, width: Math.max(0, viewportWidth - right), height },
+        { left: 0, top: bottom, width: viewportWidth, height: Math.max(0, viewportHeight - bottom) }
+      ];
+      shields.forEach((shield, index) => {
+        const area = areas[index];
+        Object.assign(shield.style, {
+          left: `${area.left}px`,
+          top: `${area.top}px`,
+          width: `${area.width}px`,
+          height: `${area.height}px`
+        });
+      });
+      Object.assign(targetHitArea.style, {
+        left: `${left}px`, top: `${top}px`, width: `${width}px`, height: `${height}px`
+      });
+      Object.assign(focusRing.style, {
+        left: `${left}px`, top: `${top}px`, width: `${width}px`, height: `${height}px`
+      });
+
+      const cardRect = card.getBoundingClientRect();
+      const cardWidth = cardRect.width;
+      const cardHeight = cardRect.height;
+      isCardBelowTarget = bottom + cardHeight + 24 <= viewportHeight || top < cardHeight + 24;
+      const cardTop = isCardBelowTarget
+        ? Math.min(viewportHeight - cardHeight - 12, bottom + 20)
+        : Math.max(12, top - cardHeight - 20);
+      const cardLeft = Math.min(
+        Math.max(12, left + width / 2 - cardWidth / 2),
+        Math.max(12, viewportWidth - cardWidth - 12)
+      );
+      Object.assign(card.style, { left: `${cardLeft}px`, top: `${cardTop}px` });
+      const startX = cardLeft + cardWidth / 2;
+      const startY = isCardBelowTarget ? cardTop : cardTop + cardHeight;
+      const endX = left + width / 2;
+      const endY = top + height / 2;
+      const controlY = (startY + endY) / 2;
+      arrow.setAttribute("viewBox", `0 0 ${viewportWidth} ${viewportHeight}`);
+      arrowPath.setAttribute("d", `M ${startX} ${startY} Q ${startX} ${controlY} ${endX} ${endY}`);
+    };
+    const showStep = () => {
+      const step = TUTORIAL_STEPS[stepIndex];
+      currentTarget = document.querySelector(step.selector);
+      if (!currentTarget) {
+        advance();
+        return;
+      }
+      currentTarget.scrollIntoView({ block: "nearest", inline: "nearest" });
+      overlay.querySelector(".tutorial-step-count").textContent = `STEP ${stepIndex + 1} OF ${TUTORIAL_STEPS.length}`;
+      card.querySelector("h2").textContent = step.title;
+      card.querySelector("p").textContent = step.body;
+      card.querySelector(".tutorial-next").textContent = stepIndex === TUTORIAL_STEPS.length - 1 ? "Finish" : "Next";
+      requestAnimationFrame(updateLayout);
+    };
+    const onCardClick = (event) => {
+      if (!event.target.closest("button")) advance();
+    };
+    overlay.querySelectorAll("[data-tutorial-advance]").forEach((item) => item.addEventListener("click", advance));
+    overlay.querySelector(".tutorial-next").addEventListener("click", advance);
+    overlay.querySelector(".tutorial-skip").addEventListener("click", finish);
+    card.addEventListener("click", onCardClick);
+    window.addEventListener("resize", updateLayout);
+    window.addEventListener("scroll", updateLayout, true);
+    state.tutorialCleanup = finish;
+    showStep();
+  }
+
   function openSettingsModal() {
     const prefs = getUserPreferences();
     const selectedLeads = new Set(prefs.deadlineLeads.map(Number));
     openModal("Settings", `
+      <div class="settings-tabs" role="tablist" aria-label="Settings sections">
+        <button type="button" class="settings-tab active" role="tab" aria-selected="true" data-settings-tab="account">Account &amp; Security</button>
+        <button type="button" class="settings-tab" role="tab" aria-selected="false" data-settings-tab="appearance">Appearance &amp; Tutorial</button>
+        <button type="button" class="settings-tab" role="tab" aria-selected="false" data-settings-tab="notifications">Notifications</button>
+        <button type="button" class="settings-tab" role="tab" aria-selected="false" data-settings-tab="calendar">Calendar &amp; Defaults</button>
+      </div>
+      <section class="settings-panel active" role="tabpanel" data-settings-panel="account">
       <div class="settings-grid">
         <section class="settings-section">
           <h3>Profile details</h3>
@@ -4950,26 +5211,79 @@
             <button type="submit" class="btn btn-secondary btn-sm">Change password</button>
           </form>
         </section>
-
+      </div>
+      <div class="settings-session-row">
+        <div><strong>Signed-in session</strong><span>${escapeHtml(state.currentUser.email)}</span></div>
+        <button id="btnSettingsSignOut" type="button" class="btn btn-secondary btn-sm">Sign out</button>
+      </div>
+      </section>
+      <section class="settings-panel" role="tabpanel" data-settings-panel="notifications">
         <section class="settings-section">
           <h3>Notification preferences</h3>
           <p class="muted-text">Choose when GatedTask reminds you about an approaching deadline.</p>
           <form id="settingsPreferencesForm" class="form-stack">
             <div class="settings-checklist">
-              ${DEFAULT_NOTIFICATION_LEADS.map((hours) => `
+              ${SUPPORTED_NOTIFICATION_LEADS.map((hours) => `
                 <label><input type="checkbox" name="deadlineLead" value="${hours}" ${selectedLeads.has(hours) ? "checked" : ""} /> ${hours} hour${hours === 1 ? "" : "s"} before</label>
               `).join("")}
             </div>
-            <label class="field-label">Appearance
-              <select id="settingsTheme" class="select-input">
-                <option value="light" ${document.documentElement.dataset.theme === "light" ? "selected" : ""}>Light</option>
-                <option value="dark" ${document.documentElement.dataset.theme === "dark" ? "selected" : ""}>Dark</option>
-              </select>
-            </label>
-            <button type="submit" class="btn btn-primary btn-sm">Save preferences</button>
+            <div class="settings-checklist settings-alert-options">
+              <label><input type="checkbox" name="notifyComments" ${prefs.notifyComments ? "checked" : ""} /> Teammate review comments</label>
+              <label><input type="checkbox" name="notifyVerifications" ${prefs.notifyVerifications ? "checked" : ""} /> Proof verification updates</label>
+            </div>
+            <button type="submit" class="btn btn-primary btn-sm">Save notification preferences</button>
           </form>
         </section>
-      </div>
+      </section>
+      <section class="settings-panel" role="tabpanel" data-settings-panel="appearance">
+        <div class="settings-section">
+          <h3>Appearance</h3>
+          <label class="field-label">Theme
+            <select id="settingsTheme" class="select-input">
+              <option value="light" ${document.documentElement.dataset.theme === "light" ? "selected" : ""}>Light</option>
+              <option value="dark" ${document.documentElement.dataset.theme === "dark" ? "selected" : ""}>Dark</option>
+            </select>
+          </label>
+          <label class="field-label">Density
+            <select id="settingsDensity" class="select-input">
+              <option value="comfortable" ${prefs.density !== "compact" ? "selected" : ""}>Comfortable</option>
+              <option value="compact" ${prefs.density === "compact" ? "selected" : ""}>Compact</option>
+            </select>
+          </label>
+          <button id="btnSaveAppearance" type="button" class="btn btn-primary btn-sm">Save appearance</button>
+        </div>
+        <div class="settings-section">
+          <h3>First-sign-in walkthrough</h3>
+          <p class="muted-text">Replay the short guided tour of the main workspace controls.</p>
+          <button id="btnReplayTutorial" type="button" class="btn btn-secondary btn-sm">Replay First-Sign-In Tutorial</button>
+        </div>
+      </section>
+      <section class="settings-panel" role="tabpanel" data-settings-panel="calendar">
+        <div class="settings-section">
+          <h3>Calendar &amp; defaults</h3>
+          <form id="settingsCalendarForm" class="form-stack">
+            <label class="field-label">Open after sign in
+              <select name="defaultView" class="select-input">
+                <option value="workspace" ${prefs.defaultView !== "calendar" ? "selected" : ""}>Workspace</option>
+                <option value="calendar" ${prefs.defaultView === "calendar" ? "selected" : ""}>Calendar</option>
+              </select>
+            </label>
+            <label class="field-label">Date format
+              <select name="dateFormat" class="select-input">
+                <option value="YYYY-MM-DD" ${prefs.dateFormat !== "MM/DD/YYYY" ? "selected" : ""}>YYYY-MM-DD</option>
+                <option value="MM/DD/YYYY" ${prefs.dateFormat === "MM/DD/YYYY" ? "selected" : ""}>MM/DD/YYYY</option>
+              </select>
+            </label>
+            <label class="field-label">Week starts on
+              <select name="weekStartsOn" class="select-input">
+                <option value="sunday" ${prefs.weekStartsOn !== "monday" ? "selected" : ""}>Sunday</option>
+                <option value="monday" ${prefs.weekStartsOn === "monday" ? "selected" : ""}>Monday</option>
+              </select>
+            </label>
+            <button type="submit" class="btn btn-primary btn-sm">Save calendar defaults</button>
+          </form>
+        </div>
+      </section>
     `, (root) => {
       wirePasswordVisibility(root);
       const password = root.querySelector("#settingsNewPassword");
@@ -4984,6 +5298,18 @@
           : "";
         feedback.classList.toggle("is-valid", Boolean(confirm.value) && confirm.value === password.value);
       };
+      root.querySelectorAll("[data-settings-tab]").forEach((tab) => {
+        tab.addEventListener("click", () => {
+          root.querySelectorAll("[data-settings-tab]").forEach((candidate) => {
+            const active = candidate === tab;
+            candidate.classList.toggle("active", active);
+            candidate.setAttribute("aria-selected", String(active));
+          });
+          root.querySelectorAll("[data-settings-panel]").forEach((panel) => {
+            panel.classList.toggle("active", panel.dataset.settingsPanel === tab.dataset.settingsTab);
+          });
+        });
+      });
       password.addEventListener("input", updatePasswordFeedback);
       confirm.addEventListener("input", updatePasswordFeedback);
 
@@ -5006,6 +5332,12 @@
       root.querySelector("#settingsPasswordForm").addEventListener("submit", async (event) => {
         event.preventDefault();
         const values = new FormData(event.currentTarget);
+        const newPassword = String(values.get("newPassword") || "");
+        if (newPassword.length < 8 || !/[\p{P}\p{S}]/u.test(newPassword)) {
+          feedback.textContent = "Password must be at least 8 characters and contain a special character.";
+          feedback.classList.remove("is-valid");
+          return;
+        }
         if (values.get("confirmPassword") !== values.get("newPassword")) {
           feedback.textContent = "Passwords do not match.";
           feedback.classList.remove("is-valid");
@@ -5028,24 +5360,51 @@
       });
 
       root.querySelector("#settingsTheme").addEventListener("change", (event) => applyTheme(event.target.value));
+      root.querySelector("#btnSaveAppearance").addEventListener("click", () => {
+        const saved = saveUserPreferences({
+          appearance: root.querySelector("#settingsTheme").value,
+          density: root.querySelector("#settingsDensity").value
+        });
+        applyTheme(saved.appearance);
+        applyDensity(saved.density);
+        showToast("Appearance saved.", "success");
+      });
+      root.querySelector("#btnReplayTutorial").addEventListener("click", () => {
+        closeModal();
+        startFirstSignInTutorial(true);
+      });
+      root.querySelector("#btnSettingsSignOut").addEventListener("click", () => el.btnLogout.click());
+
       root.querySelector("#settingsPreferencesForm").addEventListener("submit", (event) => {
         event.preventDefault();
         const values = new FormData(event.currentTarget);
         const deadlineLeads = values.getAll("deadlineLead").map(Number);
-        const saved = getUserPreferences();
-        localStorage.setItem(`gatedtask.preferences.${state.currentUser.id}`, JSON.stringify({
-          ...saved,
+        saveUserPreferences({
           deadlineLeads,
-          appearance: document.documentElement.dataset.theme
-        }));
+          notifyComments: values.has("notifyComments"),
+          notifyVerifications: values.has("notifyVerifications")
+        });
         refreshDeadlineNotifications();
         renderNotifications();
-        showToast("Preferences saved.", "success");
+        showToast("Notification preferences saved.", "success");
+      });
+      root.querySelector("#settingsCalendarForm").addEventListener("submit", (event) => {
+        event.preventDefault();
+        const values = new FormData(event.currentTarget);
+        saveUserPreferences({
+          defaultView: values.get("defaultView"),
+          dateFormat: values.get("dateFormat"),
+          weekStartsOn: values.get("weekStartsOn")
+        });
+        updateDateFormatInputs();
+        if (state.activeNav === "calendar") renderCalendarView();
+        showToast("Calendar defaults saved.", "success");
       });
     }, "wide");
   }
 
   function showAuthScreen(mode = "login") {
+    if (state.tutorialCleanup) state.tutorialCleanup();
     if (state.notificationTimer) {
       clearInterval(state.notificationTimer);
       state.notificationTimer = null;
@@ -5067,7 +5426,11 @@
     el.userBadgeName.textContent = user.fullName || user.email;
     el.authScreen.classList.add("hidden");
     el.appShell.classList.remove("hidden");
+    applyDensity(preferences.density);
+    updateDateFormatInputs();
     await loadGroups();
+    switchNavView(preferences.defaultView === "calendar" ? "calendar" : "workspace");
+    startFirstSignInTutorial();
     startNotificationPolling();
   }
 
@@ -5134,8 +5497,7 @@
         body: JSON.stringify({
           fullName: fd.get("fullName"),
           email: fd.get("email"),
-          password: fd.get("password"),
-          role: fd.get("role")
+          password: fd.get("password")
         })
       });
       el.registerForm.reset();
