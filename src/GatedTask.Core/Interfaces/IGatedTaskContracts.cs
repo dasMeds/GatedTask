@@ -195,6 +195,12 @@ public interface IGatedTaskRepository
     /// <summary>Looks up a user account by ID, or null if not found.</summary>
     Task<UserAccount?> GetUserByIdAsync(Guid userId, CancellationToken cancellationToken = default);
 
+    /// <summary>Persists a changed password hash for an existing user account.</summary>
+    Task UpdateUserPasswordAsync(UserAccount user, CancellationToken cancellationToken = default);
+
+    /// <summary>Persists profile details for an existing user account.</summary>
+    Task UpdateUserProfileAsync(UserAccount user, CancellationToken cancellationToken = default);
+
     /// <summary>Persists a cookie authentication session token.</summary>
     Task<AuthSession> CreateSessionAsync(AuthSession session, CancellationToken cancellationToken = default);
 

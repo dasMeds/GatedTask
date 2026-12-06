@@ -128,9 +128,17 @@ public sealed class DbInitializer
             AnnotationKind TEXT NOT NULL,
             HighlightColor TEXT NOT NULL DEFAULT 'yellow',
             SelectedText TEXT NULL,
+            FileId TEXT NULL,
+            FileType TEXT NULL,
+            CommentThreadId TEXT NULL,
             PageOrBlockIndex INTEGER NULL,
             StartOffset INTEGER NULL,
             EndOffset INTEGER NULL,
+            StartLine INTEGER NULL,
+            StartCol INTEGER NULL,
+            EndLine INTEGER NULL,
+            EndCol INTEGER NULL,
+            BoundingRectsJson TEXT NULL,
             CommentBody TEXT NULL,
             CreatedAtUtc TEXT NOT NULL,
             FOREIGN KEY (SubmissionId) REFERENCES ProofSubmissions(Id) ON DELETE CASCADE,
@@ -226,6 +234,7 @@ public sealed class DbInitializer
 
             // Idempotently add newer ProofSubmissions columns if upgrading an existing SQLite file.
             await EnsureProofSubmissionColumnsAsync(connection, cancellationToken);
+            await EnsureProofAnnotationColumnsAsync(connection, cancellationToken);
         }
 
         if (!seedDemoData)
@@ -336,6 +345,52 @@ public sealed class DbInitializer
             alterGrp.CommandText = "ALTER TABLE ProjectGroups ADD COLUMN BackgroundPhoto TEXT NULL;";
             await alterGrp.ExecuteNonQueryAsync(cancellationToken);
         }
+    }
+
+    private static async Task EnsureProofAnnotationColumnsAsync(Microsoft.Data.Sqlite.SqliteConnection connection, CancellationToken cancellationToken)
+    {
+        var existing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        await using (var pragmaCmd = connection.CreateCommand())
+        {
+            pragmaCmd.CommandText = "PRAGMA table_info(ProofAnnotations);";
+            await using var reader = await pragmaCmd.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                existing.Add(reader.GetString(1));
+            }
+        }
+
+        var missingColumns = new (string Name, string Definition)[]
+        {
+            ("FileId", "TEXT NULL"),
+            ("FileType", "TEXT NULL"),
+            ("CommentThreadId", "TEXT NULL"),
+            ("StartLine", "INTEGER NULL"),
+            ("StartCol", "INTEGER NULL"),
+            ("EndLine", "INTEGER NULL"),
+            ("EndCol", "INTEGER NULL"),
+            ("BoundingRectsJson", "TEXT NULL")
+        };
+
+        foreach (var (name, definition) in missingColumns)
+        {
+            if (existing.Contains(name))
+            {
+                continue;
+            }
+
+            await using var alterCmd = connection.CreateCommand();
+            alterCmd.CommandText = $"ALTER TABLE ProofAnnotations ADD COLUMN {name} {definition};";
+            await alterCmd.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        await using var backfillCmd = connection.CreateCommand();
+        backfillCmd.CommandText = """
+            UPDATE ProofAnnotations
+            SET CommentThreadId = Id
+            WHERE CommentThreadId IS NULL OR CommentThreadId = '';
+            """;
+        await backfillCmd.ExecuteNonQueryAsync(cancellationToken);
     }
 
     private async Task SeedAsync(CancellationToken cancellationToken)

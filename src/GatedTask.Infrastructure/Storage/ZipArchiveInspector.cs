@@ -250,6 +250,21 @@ public static class ZipArchiveInspector
             return new ZipEntryPreviewResult(targetPath, entry.Name, entry.Length, "docx", null, null, null, docx);
         }
 
+        if (previewKind == "text")
+        {
+            await using var entryStream = entry.Open();
+            using var documentStream = new MemoryStream();
+            await entryStream.CopyToAsync(documentStream, cancellationToken);
+            documentStream.Position = 0;
+            var officeText = DocumentTextPreviewExtractor.Extract(documentStream, entry.Name);
+            return new ZipEntryPreviewResult(targetPath, entry.Name, entry.Length, "text", null, null, officeText, null);
+        }
+
+        if (Path.GetExtension(entry.Name).Equals(".doc", StringComparison.OrdinalIgnoreCase))
+        {
+            return new ZipEntryPreviewResult(targetPath, entry.Name, entry.Length, "binary", null, null, null, null);
+        }
+
         if (previewKind == "pdf")
         {
             PdfDocumentPreview? pdfPreview = null;
@@ -359,6 +374,7 @@ public static class ZipArchiveInspector
     {
         if (ext == ".pdf") return "pdf";
         if (ext == ".docx") return "docx";
+        if (ext is ".rtf" or ".xlsx" or ".pptx") return "text";
         if (ext is ".png" or ".jpg" or ".jpeg" or ".webp" or ".gif") return "image";
         if (CodeLanguageDetector.IsCodeOrTextExtension(ext)) return "code";
         return "binary";

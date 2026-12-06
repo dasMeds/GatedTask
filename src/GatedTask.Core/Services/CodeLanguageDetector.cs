@@ -70,12 +70,12 @@ public static class CodeLanguageDetector
 
     private static readonly HashSet<string> DocumentAndImageExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
-        ".pdf", ".docx", ".zip", ".png", ".jpg", ".jpeg", ".webp", ".gif"
+        ".pdf", ".docx", ".rtf", ".xlsx", ".pptx", ".zip", ".png", ".jpg", ".jpeg", ".webp", ".gif"
     };
 
     /// <summary>Canonical default CSV list of supported file extensions for proof uploads.</summary>
     public const string DefaultSupportedUploadExtensionsCsv =
-        ".pdf,.docx,.zip,.png,.jpg,.jpeg,.webp,.gif,.cs,.js,.ts,.jsx,.tsx,.html,.css,.py,.java,.cpp,.c,.h,.hpp,.sql,.json,.xml,.yaml,.yml,.sh,.ps1,.md,.txt";
+        ".pdf,.docx,.rtf,.xlsx,.pptx,.zip,.png,.jpg,.jpeg,.webp,.gif,.cs,.js,.ts,.jsx,.tsx,.html,.css,.py,.java,.cpp,.c,.h,.hpp,.sql,.json,.xml,.yaml,.yml,.sh,.ps1,.md,.txt";
 
     /// <summary>Returns true when <paramref name="extension"/> represents a readable text or code file.</summary>
     public static bool IsCodeOrTextExtension(string? extension)

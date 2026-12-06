@@ -279,7 +279,7 @@ public sealed class PolymorphicRequirementTests
             commentBody: "Clean class declaration");
 
         Assert.Equal("highlight", highlight.AnnotationKind);
-        Assert.Equal("green", highlight.HighlightColor);
+        Assert.Equal("#10b981", highlight.HighlightColor);
         Assert.Equal("public sealed class Student", highlight.SelectedText);
         Assert.Equal(1, highlight.PageOrBlockIndex);
 
@@ -311,7 +311,7 @@ public sealed class PolymorphicRequirementTests
             "highlight",
             "neon-purple",
             selectedText: "Fallback color excerpt");
-        Assert.Equal("yellow", normalizedFallback.HighlightColor);
+        Assert.Equal("#f59e0b", normalizedFallback.HighlightColor);
     }
 
     [Fact]
@@ -383,8 +383,8 @@ public sealed class PolymorphicRequirementTests
     [Fact]
     public void UserAccountAndPasswordHasher_EnforcesValidationAndRoundTripVerify()
     {
-        var hash = PasswordHasher.Hash("SecurePass99");
-        Assert.True(PasswordHasher.Verify("SecurePass99", hash));
+        var hash = PasswordHasher.Hash("SecurePass99!");
+        Assert.True(PasswordHasher.Verify("SecurePass99!", hash));
         Assert.False(PasswordHasher.Verify("WrongPass", hash));
 
         var user = UserAccount.Register("Jordan Cruz", "Jordan.Cruz@University.EDU", hash, "Developer");
@@ -392,8 +392,54 @@ public sealed class PolymorphicRequirementTests
         Assert.Equal("JC", user.AvatarInitials);
         Assert.Equal("Developer", user.DefaultRole);
 
-        Assert.Throws<DomainValidationException>(() => PasswordHasher.Hash("123"));
+        Assert.Throws<DomainValidationException>(() => PasswordHasher.Hash("Abc123!"));
+        Assert.Throws<DomainValidationException>(() => PasswordHasher.Hash("SecurePass99"));
+        Assert.Throws<DomainValidationException>(() => PasswordHasher.Hash("Secure Pass"));
         Assert.Throws<DomainValidationException>(() => UserAccount.Register("", "bad@mail.com", hash));
         Assert.Throws<DomainValidationException>(() => UserAccount.Register("Name", "not-an-email", hash));
+    }
+
+    [Fact]
+    public void ProofAnnotation_PersistsPreciseFileAnchorsAndThreadIdentity()
+    {
+        var annotation = ProofAnnotation.Create(
+            Guid.NewGuid(),
+            Guid.NewGuid(),
+            Guid.NewGuid(),
+            "Reviewer",
+            "highlight",
+            "#6366f1",
+            "selected code",
+            pageOrBlockIndex: 2,
+            startOffset: 4,
+            endOffset: 17,
+            fileId: "src/Review.cs",
+            fileType: "code",
+            startLine: 10,
+            startCol: 4,
+            endLine: 10,
+            endCol: 17,
+            boundingRectsJson: "[{\"x\":0.1,\"y\":0.2,\"width\":0.3,\"height\":0.04}]");
+
+        Assert.Equal("#6366f1", annotation.HighlightColor);
+        Assert.Equal(annotation.Id, annotation.CommentThreadId);
+        Assert.Equal("src/Review.cs", annotation.FileId);
+        Assert.Equal(10, annotation.StartLine);
+        Assert.Equal(17, annotation.EndCol);
+        Assert.NotNull(annotation.BoundingRectsJson);
+    }
+
+    [Fact]
+    public void DocumentTextPreviewExtractor_ParsesRtfAndHtmlWithoutScriptContent()
+    {
+        using var rtf = new MemoryStream(Encoding.UTF8.GetBytes(@"{\rtf1\ansi Hello {\b team} tasks\par reviewed}"));
+        var rtfText = DocumentTextPreviewExtractor.Extract(rtf, "review.rtf");
+        Assert.Contains("Hello team tasks", rtfText);
+        Assert.Contains("reviewed", rtfText);
+
+        using var html = new MemoryStream(Encoding.UTF8.GetBytes("<p>Readable report</p><script>secret()</script>"));
+        var htmlText = DocumentTextPreviewExtractor.Extract(html, "report.html");
+        Assert.Contains("Readable report", htmlText);
+        Assert.DoesNotContain("secret", htmlText);
     }
 }

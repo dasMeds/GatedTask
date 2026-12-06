@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using System.Text.Json;
 using GatedTask.Core.Enums;
 using GatedTask.Core.Interfaces;
 using GatedTask.Core.Models;
@@ -138,6 +139,43 @@ api.MapPost("/auth/register", async (
     SetSessionCookie(response, session);
 
     return Results.Created($"/api/auth/me", MapUserDto(user));
+});
+
+api.MapPost("/auth/password", async (
+    HttpContext httpContext,
+    ChangePasswordRequest req,
+    IGatedTaskRepository repo,
+    CancellationToken ct) =>
+{
+    if (httpContext.Items["CurrentUser"] is not UserAccount currentUser)
+    {
+        return Results.Json(new ApiErrorResponse("UNAUTHORIZED", "Authentication required."), statusCode: StatusCodes.Status401Unauthorized);
+    }
+
+    if (!PasswordHasher.Verify(req.CurrentPassword ?? string.Empty, currentUser.PasswordHash))
+    {
+        return Results.Json(new ApiErrorResponse("INVALID_CREDENTIALS", "Current password is incorrect."), statusCode: StatusCodes.Status400BadRequest);
+    }
+
+    currentUser.ChangePassword(PasswordHasher.Hash(req.NewPassword ?? string.Empty));
+    await repo.UpdateUserPasswordAsync(currentUser, ct);
+    return Results.NoContent();
+});
+
+api.MapPut("/auth/profile", async (
+    HttpContext httpContext,
+    UpdateProfileRequest req,
+    IGatedTaskRepository repo,
+    CancellationToken ct) =>
+{
+    if (httpContext.Items["CurrentUser"] is not UserAccount currentUser)
+    {
+        return Results.Json(new ApiErrorResponse("UNAUTHORIZED", "Authentication required."), statusCode: StatusCodes.Status401Unauthorized);
+    }
+
+    currentUser.UpdateProfileDetails(req.FullName);
+    await repo.UpdateUserProfileAsync(currentUser, ct);
+    return Results.Ok(MapUserDto(currentUser));
 });
 
 api.MapPost("/auth/login", async (
@@ -1367,6 +1405,12 @@ api.MapGet("/proofs/{submissionId:guid}/inspect", async (
             await using var docxStream = await storage.OpenReadAsync(submission.StoredFilePath!, ct);
             docxPreview = DocxPreviewExtractor.Extract(docxStream, submission.OriginalFileName ?? "document.docx");
         }
+        else if (ext is ".rtf" or ".xlsx" or ".pptx")
+        {
+            previewKind = "text";
+            await using var documentStream = await storage.OpenReadAsync(submission.StoredFilePath!, ct);
+            contentText = DocumentTextPreviewExtractor.Extract(documentStream, submission.OriginalFileName ?? "document");
+        }
         else if (ext == ".zip")
         {
             previewKind = "zip";
@@ -1533,7 +1577,14 @@ api.MapMethods("/proofs/{submissionId:guid}/annotations", ["POST", "PUT", "PATCH
         req.PageOrBlockIndex,
         req.StartOffset,
         req.EndOffset,
-        req.CommentBody);
+        req.CommentBody,
+        req.FileId,
+        req.FileType,
+        req.StartLine,
+        req.StartCol,
+        req.EndLine,
+        req.EndCol,
+        req.BoundingRectsJson);
 
     var proofLabel = submission.Title ?? submission.OriginalFileName ?? "proof";
     var summary = annotation.AnnotationKind == "highlight"
@@ -1546,7 +1597,8 @@ api.MapMethods("/proofs/{submissionId:guid}/annotations", ["POST", "PUT", "PATCH
         author.Id,
         author.FullName,
         TimelineEventType.ProofCommented,
-        summary);
+        summary,
+        JsonSerializer.Serialize(new { annotationId = annotation.Id, submissionId = annotation.SubmissionId }));
 
     await repo.AddAnnotationAsync(annotation, auditEvent, ct);
     return Results.Created($"/api/proofs/{submissionId}/annotations/{annotation.Id}", MapAnnotationDto(annotation, 0));
@@ -2318,9 +2370,17 @@ static object MapAnnotationDto(ProofAnnotation a, int replyCount = 0) => new
     a.AnnotationKind,
     a.HighlightColor,
     a.SelectedText,
+    a.FileId,
+    a.FileType,
+    a.CommentThreadId,
     a.PageOrBlockIndex,
     a.StartOffset,
     a.EndOffset,
+    a.StartLine,
+    a.StartCol,
+    a.EndLine,
+    a.EndCol,
+    a.BoundingRectsJson,
     a.CommentBody,
     a.CreatedAtUtc,
     ReplyCount = replyCount
@@ -2336,6 +2396,7 @@ static object MapThreadReplyDto(CommentThreadReply r)
         {
             ".pdf" => "pdf",
             ".docx" => "docx",
+            ".rtf" or ".xlsx" or ".pptx" => "text",
             ".zip" => "zip",
             ".png" or ".jpg" or ".jpeg" or ".webp" or ".gif" => "image",
             _ when CodeLanguageDetector.IsCodeOrTextExtension(ext) => "code",
@@ -2425,6 +2486,9 @@ static string ResolveContentType(string fileName, string? fallback)
     {
         ".pdf" => "application/pdf",
         ".docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        ".rtf" => "application/rtf",
+        ".xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        ".pptx" => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
         ".zip" => "application/zip",
         ".png" => "image/png",
         ".jpg" or ".jpeg" => "image/jpeg",
@@ -2597,7 +2661,14 @@ internal sealed record CreateAnnotationRequest(
     int? PageOrBlockIndex,
     int? StartOffset,
     int? EndOffset,
-    string? CommentBody);
+    string? CommentBody,
+    string? FileId = null,
+    string? FileType = null,
+    int? StartLine = null,
+    int? StartCol = null,
+    int? EndLine = null,
+    int? EndCol = null,
+    string? BoundingRectsJson = null);
 internal sealed record CreateTimelineNoteRequest(string Summary, Guid? ActorMemberId);
 internal sealed record CreateThreadReplyRequest(
     Guid TaskId,
@@ -2610,6 +2681,8 @@ internal sealed record CreateThreadReplyRequest(
     Guid? AuthorMemberId);
 internal sealed record UpdateGroupBackgroundRequest(string? PresetKey);
 internal sealed record RegisterRequest(string FullName, string Email, string Password, string? Role = null);
+internal sealed record ChangePasswordRequest(string? CurrentPassword, string? NewPassword);
+internal sealed record UpdateProfileRequest(string FullName);
 internal sealed record LoginRequest(string Email, string Password);
 
 internal sealed record StoredFileInspection(
@@ -2651,6 +2724,13 @@ public partial class Program
             await using var docxStream = await storage.OpenReadAsync(storedFilePath, ct);
             var docxPreview = DocxPreviewExtractor.Extract(docxStream, fileName);
             return new StoredFileInspection("docx", null, docxPreview, null, null, null);
+        }
+
+        if (ext is ".rtf" or ".xlsx" or ".pptx")
+        {
+            await using var documentStream = await storage.OpenReadAsync(storedFilePath, ct);
+            var contentText = DocumentTextPreviewExtractor.Extract(documentStream, fileName);
+            return new StoredFileInspection("text", null, null, null, contentText, null);
         }
 
         if (ext == ".zip")

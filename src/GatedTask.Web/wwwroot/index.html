@@ -16,56 +16,91 @@
 </head>
 <body>
   <!-- Authentication Gate (Sign In / Create Account) -->
-  <section id="authScreen" class="auth-screen hidden" aria-label="Account authentication">
-    <div class="auth-card surface-card">
-      <div class="auth-card-head">
-        <div>
+  <section id="authScreen" class="auth-screen" aria-label="Account authentication">
+    <div class="auth-layout">
+      <section class="auth-overview" aria-labelledby="authOverviewTitle">
+        <div class="auth-overview-brand">GatedTask</div>
+        <h1 id="authOverviewTitle">Teamwork that gets all the way to done.</h1>
+        <p class="auth-overview-intro">Keep group submissions complete, clear, and ready to verify.</p>
+        <div class="auth-overview-points">
+          <article>
+            <span class="auth-overview-kicker">Purpose</span>
+            <p>Prevent incomplete group submissions with requirement-gated task completion.</p>
+          </article>
+          <article>
+            <span class="auth-overview-kicker">Goal</span>
+            <p>Make student and team accountability easier with proof checks, timelines, and contextual feedback.</p>
+          </article>
+        </div>
+      </section>
+
+      <div class="auth-card surface-card">
+        <div class="auth-card-head">
+          <div>
           <h1 class="auth-title">GatedTask</h1>
-          <p class="section-subtitle">Requirement-gated project tracking &amp; proof verification.</p>
+          <p class="section-subtitle">Sign in or create your workspace account.</p>
+          </div>
+          <button id="btnAuthThemeToggle" class="btn btn-secondary btn-xs" type="button" aria-label="Toggle color theme">Theme</button>
         </div>
-        <button id="btnAuthThemeToggle" class="btn btn-secondary btn-xs" type="button" aria-label="Toggle color theme">Theme</button>
-      </div>
 
-      <div class="modal-tabs" role="tablist" aria-label="Authentication mode">
-        <button id="tabAuthLogin" type="button" class="modal-tab active" data-auth-tab="login" role="tab" aria-selected="true">Sign In</button>
-        <button id="tabAuthRegister" type="button" class="modal-tab" data-auth-tab="register" role="tab" aria-selected="false">Register</button>
-      </div>
-
-      <p id="authErrorBanner" class="file-validation-error hidden" role="alert"></p>
-
-      <form id="loginForm" class="form-stack">
-        <label class="field-label">Email *
-          <input id="loginEmail" name="email" type="email" class="text-input" required placeholder="you@university.edu" autocomplete="email" />
-        </label>
-        <label class="field-label">Password *
-          <input id="loginPassword" name="password" type="password" class="text-input" required placeholder="Enter your password" autocomplete="current-password" />
-        </label>
-        <div class="auth-actions-row">
-          <button id="btnFillDemoLogin" type="button" class="btn btn-secondary btn-sm">Use Demo Account</button>
-          <button type="submit" class="btn btn-primary btn-sm">Sign In</button>
+        <div class="modal-tabs" role="tablist" aria-label="Authentication mode">
+          <button id="tabAuthLogin" type="button" class="modal-tab active" data-auth-tab="login" role="tab" aria-selected="true">Sign In</button>
+          <button id="tabAuthRegister" type="button" class="modal-tab" data-auth-tab="register" role="tab" aria-selected="false">Create account</button>
         </div>
-      </form>
 
-      <form id="registerForm" class="form-stack hidden">
-        <label class="field-label">Full name *
-          <input name="fullName" type="text" class="text-input" required placeholder="e.g., Jordan Cruz" autocomplete="name" />
-        </label>
-        <label class="field-label">Email *
-          <input name="email" type="email" class="text-input" required placeholder="jordan.cruz@university.edu" autocomplete="email" />
-        </label>
-        <label class="field-label">Password * (min 6 characters)
-          <input name="password" type="password" class="text-input" required minlength="6" placeholder="Create a password" autocomplete="new-password" />
-        </label>
-        <label class="field-label">Workspace role
-          <select name="role" class="select-input">
-            <option value="Contributor">Contributor</option>
-            <option value="Developer">Developer</option>
-            <option value="Reviewer">Reviewer</option>
-            <option value="Lead">Lead</option>
-          </select>
-        </label>
-        <button type="submit" class="btn btn-primary">Create Account</button>
-      </form>
+        <p id="authErrorBanner" class="file-validation-error hidden" role="alert"></p>
+
+        <form id="loginForm" class="form-stack">
+          <label class="field-label">Email *
+            <input id="loginEmail" name="email" type="email" class="text-input" required placeholder="you@university.edu" autocomplete="email" />
+          </label>
+          <label class="field-label">Password *
+            <span class="password-input-wrap">
+              <input id="loginPassword" name="password" type="password" class="text-input" required placeholder="Enter your password" autocomplete="current-password" />
+              <button class="password-toggle" type="button" data-toggle-password="loginPassword" aria-label="Show password" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Zm10-3a3 3 0 1 0 0 6 3 3 0 0 0 0-6Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></svg></button>
+            </span>
+          </label>
+          <div class="auth-actions-row">
+            <button id="btnFillDemoLogin" type="button" class="btn btn-secondary btn-sm">Use Demo Account</button>
+            <button type="submit" class="btn btn-primary btn-sm">Sign In</button>
+          </div>
+        </form>
+
+        <form id="registerForm" class="form-stack hidden">
+          <label class="field-label">Full name *
+            <input name="fullName" type="text" class="text-input" required placeholder="e.g., Jordan Cruz" autocomplete="name" />
+          </label>
+          <label class="field-label">Email *
+            <input name="email" type="email" class="text-input" required placeholder="jordan.cruz@university.edu" autocomplete="email" />
+          </label>
+          <label class="field-label">Password *
+            <span class="password-input-wrap">
+              <input id="registerPassword" name="password" type="password" class="text-input" required minlength="8" autocomplete="new-password" />
+              <button class="password-toggle" type="button" data-toggle-password="registerPassword" aria-label="Show password" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Zm10-3a3 3 0 1 0 0 6 3 3 0 0 0 0-6Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></svg></button>
+            </span>
+          </label>
+          <ul id="registerPasswordChecklist" class="password-checklist" aria-live="polite">
+            <li data-password-rule="length">8+ characters</li>
+            <li data-password-rule="special">At least 1 special character</li>
+          </ul>
+          <label class="field-label">Confirm password *
+            <span class="password-input-wrap">
+              <input id="registerConfirmPassword" name="confirmPassword" type="password" class="text-input" required minlength="8" autocomplete="new-password" />
+              <button class="password-toggle" type="button" data-toggle-password="registerConfirmPassword" aria-label="Show password" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Zm10-3a3 3 0 1 0 0 6 3 3 0 0 0 0-6Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></svg></button>
+            </span>
+          </label>
+          <p id="registerConfirmFeedback" class="password-feedback" aria-live="polite"></p>
+          <label class="field-label">Workspace role
+            <select name="role" class="select-input">
+              <option value="Contributor">Contributor</option>
+              <option value="Developer">Developer</option>
+              <option value="Reviewer">Reviewer</option>
+              <option value="Lead">Lead</option>
+            </select>
+          </label>
+          <button type="submit" class="btn btn-primary">Create Account</button>
+        </form>
+      </div>
     </div>
   </section>
 
@@ -96,10 +131,6 @@
       </div>
 
       <div class="rail-footer">
-        <button id="btnThemeToggle" class="rail-nav-btn" type="button" aria-label="Toggle color theme" title="Switch Dark / Light theme">
-          <span id="themeIcon" class="rail-theme-icon" aria-hidden="true">☾</span>
-          <span id="themeLabel">Dark</span>
-        </button>
       </div>
     </nav>
 
@@ -138,8 +169,37 @@
 
         <div class="topbar-controls">
           <div class="topbar-actions">
-            <button id="btnNewGroup" class="btn btn-secondary btn-sm" type="button">+ New Space</button>
             <button id="btnNewTask" class="btn btn-primary btn-sm" type="button">+ New Task</button>
+            <details class="action-overflow">
+              <summary aria-label="More workspace actions" title="More actions">•••</summary>
+              <div class="action-overflow-menu">
+                <button id="btnNewGroup" class="btn btn-secondary btn-sm" type="button">+ New Space</button>
+              </div>
+            </details>
+          </div>
+
+          <div class="topbar-utilities" aria-label="Utilities">
+            <div class="notification-control">
+              <button id="btnNotifications" class="utility-button" type="button" aria-label="Notifications" aria-expanded="false" aria-controls="notificationsMenu">
+                <svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9m-8 12a2 2 0 0 0 4 0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" /></svg>
+                <span>Notifications</span>
+                <span id="notificationUnreadBadge" class="notification-badge hidden" aria-label="Unread notifications">0</span>
+              </button>
+              <div id="notificationsMenu" class="notification-menu hidden" role="region" aria-label="Notifications">
+                <div class="notification-menu-head">
+                  <strong>Notifications</strong>
+                  <button id="btnMarkNotificationsRead" class="btn-ghost btn-xs" type="button">Mark all read</button>
+                </div>
+                <div id="notificationList" class="notification-list"><p class="muted-text">No notifications yet.</p></div>
+              </div>
+            </div>
+            <button id="btnThemeToggle" class="utility-button" type="button" aria-label="Toggle color theme" title="Switch Dark / Light theme">
+              <span id="themeIcon" aria-hidden="true">☾</span><span id="themeLabel">Dark</span>
+            </button>
+            <button id="btnSettings" class="utility-button" type="button" aria-label="Settings">
+              <svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true"><path d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Zm8 3.5a8 8 0 0 0-.1-1.2l1.5-1.2-1.5-2.6-1.8.7a8 8 0 0 0-2.1-1.2L15.7 4h-3.1l-.3 1.9a8 8 0 0 0-2.1 1.2l-1.8-.7-1.5 2.6 1.5 1.2a8 8 0 0 0 0 2.4l-1.5 1.2 1.5 2.6 1.8-.7a8 8 0 0 0 2.1 1.2l.3 1.9h3.1l.3-1.9a8 8 0 0 0 2.1-1.2l1.8.7 1.5-2.6-1.5-1.2A8 8 0 0 0 20 12Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" /></svg>
+              <span>Settings</span>
+            </button>
           </div>
 
           <div class="user-session-chip" id="userSessionChip">
@@ -167,17 +227,20 @@
                 </div>
                 <h2 id="groupTitle" class="group-title">Loading space...</h2>
               </div>
-              <div class="inline-actions">
-                <button id="btnEditGroup" class="btn-ghost btn-xs" type="button">Edit</button>
-                <button id="btnDeleteGroup" class="btn-ghost btn-xs btn-danger-text" type="button">Delete</button>
-              </div>
+              <details class="action-overflow">
+                <summary aria-label="More space actions" title="More space actions">•••</summary>
+                <div class="action-overflow-menu">
+                  <button id="btnEditGroup" class="btn-ghost btn-xs" type="button">Edit space</button>
+                  <button id="btnDeleteGroup" class="btn-ghost btn-xs btn-danger-text" type="button">Delete space</button>
+                  <button id="btnAddMember" class="btn btn-secondary btn-xs" type="button">+ Add Member</button>
+                </div>
+              </details>
             </div>
             <p id="groupDescription" class="group-desc hidden"></p>
 
             <div class="roster-block">
               <div class="section-top-row">
                 <h3 class="rail-heading">Team</h3>
-                <button id="btnAddMember" class="btn btn-secondary btn-xs" type="button">+ Add Member</button>
               </div>
               <ul id="memberList" class="member-list"></ul>
             </div>
@@ -238,8 +301,13 @@
                       <option value="SubmittedForReview">In Review</option>
                       <option value="ChangesRequested">Changes Requested</option>
                     </select>
-                    <button id="btnEditTask" class="btn btn-secondary btn-sm" type="button">Edit</button>
-                    <button id="btnDeleteTask" class="btn-ghost btn-sm btn-danger-text" type="button">Delete</button>
+                    <details class="action-overflow">
+                      <summary aria-label="More task actions" title="More task actions">•••</summary>
+                      <div class="action-overflow-menu">
+                        <button id="btnEditTask" class="btn btn-secondary btn-sm" type="button">Edit task</button>
+                        <button id="btnDeleteTask" class="btn-ghost btn-sm btn-danger-text" type="button">Delete task</button>
+                      </div>
+                    </details>
                   </div>
                 </div>
 
@@ -278,7 +346,12 @@
                     <h2 class="section-title">Checklist &amp; Proofs</h2>
                     <p class="section-subtitle">Attach proof and complete peer verification directly on each requirement.</p>
                   </div>
-                  <button id="btnAddRequirement" class="btn btn-secondary btn-sm" type="button">+ Add Requirement</button>
+                  <details class="action-overflow">
+                    <summary aria-label="More checklist actions" title="More checklist actions">•••</summary>
+                    <div class="action-overflow-menu">
+                      <button id="btnAddRequirement" class="btn btn-secondary btn-sm" type="button">+ Add Requirement</button>
+                    </div>
+                  </details>
                 </div>
                 <ul id="checklistList" class="unified-checklist"></ul>
               </article>
@@ -328,7 +401,12 @@
             <button id="btnCalPrev" class="btn btn-secondary btn-sm" type="button" aria-label="Previous month">◀</button>
             <button id="btnCalToday" class="btn btn-secondary btn-sm" type="button">Today</button>
             <button id="btnCalNext" class="btn btn-secondary btn-sm" type="button" aria-label="Next month">▶</button>
-            <h2 id="calMonthTitle" class="calendar-month-title">Month Year</h2>
+            <span class="calendar-jump-controls">
+              <label class="visually-hidden" for="calMonthSelect">Calendar month</label>
+              <select id="calMonthSelect" class="select-input" aria-label="Calendar month"></select>
+              <label class="visually-hidden" for="calYearSelect">Calendar year</label>
+              <select id="calYearSelect" class="select-input" aria-label="Calendar year"></select>
+            </span>
           </div>
 
           <div id="calStatusFilterBar" class="filter-tabs" role="tablist" aria-label="Filter calendar tasks by status">

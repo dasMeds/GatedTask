@@ -1404,6 +1404,7 @@ input[type="file"].text-input::file-selector-button:hover {
   cursor: pointer;
 }
 
+.doc-highlight { background-color: color-mix(in srgb, var(--annotation-color, #f59e0b) 38%, transparent); }
 .hl-yellow { background-color: var(--hl-yellow-bg); }
 .hl-green { background-color: var(--hl-green-bg); }
 .hl-blue { background-color: var(--hl-blue-bg); }

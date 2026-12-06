@@ -165,7 +165,14 @@ public sealed class TaskCompletionGateTests : IDisposable
                 "blue",
                 selectedText: "await VerifyAsync()",
                 pageOrBlockIndex: 2,
-                commentBody: "Verified async gate check.");
+                commentBody: "Verified async gate check.",
+                fileId: "Audit.cs",
+                fileType: "code",
+                startLine: 2,
+                startCol: 0,
+                endLine: 2,
+                endCol: "await VerifyAsync()".Length,
+                boundingRectsJson: "[{\"x\":0.1,\"y\":0.2,\"width\":0.3,\"height\":0.04}]");
             await repo.AddAnnotationAsync(
                 highlight,
                 TimelineEvent.Record(groupId, taskId, leadId, lead.FullName, TimelineEventType.ProofCommented, "Commented on audit snippet"));
@@ -197,9 +204,14 @@ public sealed class TaskCompletionGateTests : IDisposable
 
             var reloadedAnnotations = await restartedRepo.GetAnnotationsBySubmissionAsync(reloadedProof.Id);
             var savedAnnotation = Assert.Single(reloadedAnnotations);
-            Assert.Equal("blue", savedAnnotation.HighlightColor);
+            Assert.Equal("#0ea5e9", savedAnnotation.HighlightColor);
             Assert.Equal("await VerifyAsync()", savedAnnotation.SelectedText);
             Assert.Equal("Verified async gate check.", savedAnnotation.CommentBody);
+            Assert.Equal("Audit.cs", savedAnnotation.FileId);
+            Assert.Equal(savedAnnotation.Id, savedAnnotation.CommentThreadId);
+            Assert.Equal(2, savedAnnotation.StartLine);
+            Assert.Equal("code", savedAnnotation.FileType);
+            Assert.NotNull(savedAnnotation.BoundingRectsJson);
 
             await restartedRepo.DeleteAnnotationAsync(reloadedProof.Id, savedAnnotation.Id);
             Assert.Empty(await restartedRepo.GetAnnotationsBySubmissionAsync(reloadedProof.Id));

@@ -3,6 +3,17 @@
   "use strict";
 
   const THEME_STORAGE_KEY = "gatedtask.theme";
+  const DEFAULT_NOTIFICATION_LEADS = [24, 12, 1];
+  const HIGHLIGHT_PALETTE = [
+    { name: "Amber", hex: "#f59e0b" },
+    { name: "Emerald", hex: "#10b981" },
+    { name: "Sky Blue", hex: "#0ea5e9" },
+    { name: "Rose", hex: "#f43f5e" },
+    { name: "Violet", hex: "#8b5cf6" },
+    { name: "Teal", hex: "#14b8a6" },
+    { name: "Coral", hex: "#f97316" },
+    { name: "Indigo", hex: "#6366f1" }
+  ];
 
   const LABEL_MAP = {
     Open: "Open",
@@ -53,7 +64,11 @@
     calendarYear: nowDate.getUTCFullYear(),
     calendarMonth: nowDate.getUTCMonth(),
     calendarStatusFilter: "",
-    activityFilter: "all"
+    activityFilter: "all",
+    notifications: [],
+    commentEventIds: [],
+    commentNotificationsInitialized: false,
+    notificationTimer: null
   };
 
   const el = {
@@ -67,6 +82,10 @@
     loginPassword: document.getElementById("loginPassword"),
     btnFillDemoLogin: document.getElementById("btnFillDemoLogin"),
     registerForm: document.getElementById("registerForm"),
+    registerPassword: document.getElementById("registerPassword"),
+    registerConfirmPassword: document.getElementById("registerConfirmPassword"),
+    registerPasswordChecklist: document.getElementById("registerPasswordChecklist"),
+    registerConfirmFeedback: document.getElementById("registerConfirmFeedback"),
     appShell: document.querySelector(".app-shell"),
     userBadgeAvatar: document.getElementById("userBadgeAvatar"),
     userBadgeName: document.getElementById("userBadgeName"),
@@ -80,6 +99,12 @@
     btnThemeToggle: document.getElementById("btnThemeToggle"),
     themeIcon: document.getElementById("themeIcon"),
     themeLabel: document.getElementById("themeLabel"),
+    btnNotifications: document.getElementById("btnNotifications"),
+    notificationUnreadBadge: document.getElementById("notificationUnreadBadge"),
+    notificationsMenu: document.getElementById("notificationsMenu"),
+    notificationList: document.getElementById("notificationList"),
+    btnMarkNotificationsRead: document.getElementById("btnMarkNotificationsRead"),
+    btnSettings: document.getElementById("btnSettings"),
     spaceSwitcher: document.getElementById("spaceSwitcher"),
     spaceSwitcherBtn: document.getElementById("spaceSwitcherBtn"),
     spaceSwitcherAvatar: document.getElementById("spaceSwitcherAvatar"),
@@ -133,6 +158,8 @@
     btnCalToday: document.getElementById("btnCalToday"),
     btnCalNext: document.getElementById("btnCalNext"),
     calMonthTitle: document.getElementById("calMonthTitle"),
+    calMonthSelect: document.getElementById("calMonthSelect"),
+    calYearSelect: document.getElementById("calYearSelect"),
     calStatusFilterBar: document.getElementById("calStatusFilterBar"),
     calendarGrid: document.getElementById("calendarGrid"),
     unscheduledCountBadge: document.getElementById("unscheduledCountBadge"),
@@ -193,6 +220,174 @@
       el.themeLabel.textContent = "Dark";
       el.btnThemeToggle.setAttribute("title", "Switch to Dark mode");
     }
+    const settingsTheme = el.modalBody.querySelector("#settingsTheme");
+    if (settingsTheme) settingsTheme.value = normalized;
+  }
+
+  function getUserPreferences() {
+    const userId = state.currentUser?.id;
+    if (!userId) return { deadlineLeads: DEFAULT_NOTIFICATION_LEADS.slice() };
+    try {
+      const saved = JSON.parse(localStorage.getItem(`gatedtask.preferences.${userId}`) || "{}");
+      const deadlineLeads = Array.isArray(saved.deadlineLeads)
+        ? saved.deadlineLeads.filter((hours) => DEFAULT_NOTIFICATION_LEADS.includes(Number(hours))).map(Number)
+        : DEFAULT_NOTIFICATION_LEADS.slice();
+      return { ...saved, deadlineLeads };
+    } catch {
+      return { deadlineLeads: DEFAULT_NOTIFICATION_LEADS.slice() };
+    }
+  }
+
+  function getNotificationStorageKey() {
+    return state.currentUser ? `gatedtask.notifications.${state.currentUser.id}` : null;
+  }
+
+  function saveNotifications() {
+    const key = getNotificationStorageKey();
+    if (key) {
+      localStorage.setItem(key, JSON.stringify(state.notifications.slice(0, 60)));
+    }
+  }
+
+  function renderNotifications() {
+    const unreadCount = state.notifications.filter((item) => !item.read).length;
+    el.notificationUnreadBadge.textContent = unreadCount > 99 ? "99+" : String(unreadCount);
+    el.notificationUnreadBadge.classList.toggle("hidden", unreadCount === 0);
+    el.notificationList.innerHTML = state.notifications.length
+      ? state.notifications.map((item) => `
+          <button type="button" class="notification-item ${item.read ? "" : "is-unread"}" data-notification-id="${escapeHtml(item.id)}">
+            <strong>${escapeHtml(item.title)}</strong>
+            <span>${escapeHtml(item.body)}</span>
+            <small>${escapeHtml(formatDateTime(item.createdAtUtc))}</small>
+          </button>
+        `).join("")
+      : `<p class="muted-text notification-empty">No notifications yet.</p>`;
+
+    el.notificationList.querySelectorAll("[data-notification-id]").forEach((button) => {
+      button.addEventListener("click", async () => {
+        const notification = state.notifications.find((item) => item.id === button.dataset.notificationId);
+        if (!notification) return;
+        notification.read = true;
+        saveNotifications();
+        renderNotifications();
+        el.notificationsMenu.classList.add("hidden");
+        el.btnNotifications.setAttribute("aria-expanded", "false");
+
+        try {
+          await loadTaskDetail(notification.taskId);
+          switchNavView("workspace");
+          if (notification.submissionId) {
+            const task = state.selectedTask;
+            const submission = task?.proofSubmissions?.find((item) => item.id === notification.submissionId);
+            if (task && submission) await openInspectProofModal(task, submission);
+          }
+        } catch (error) {
+          showToast(error.message, "error");
+        }
+      });
+    });
+  }
+
+  function addNotification(notification) {
+    if (state.notifications.some((item) => item.id === notification.id)) return;
+    state.notifications.unshift({ ...notification, read: false });
+    state.notifications = state.notifications.slice(0, 60);
+    saveNotifications();
+  }
+
+  function refreshDeadlineNotifications() {
+    const now = Date.now();
+    const leads = getUserPreferences().deadlineLeads;
+    state.allGroupTasks.forEach((task) => {
+      if (!task.dueDateUtc || task.status === "Completed") return;
+      const dueAt = new Date(task.dueDateUtc).getTime();
+      const remaining = dueAt - now;
+      if (remaining <= 0) return;
+      leads.forEach((hours) => {
+        if (remaining <= hours * 60 * 60 * 1000) {
+          addNotification({
+            id: `deadline:${task.id}:${hours}`,
+            kind: "deadline",
+            title: "Deadline approaching",
+            body: `#${task.taskNumber} ${task.title} is due within ${hours} hour${hours === 1 ? "" : "s"}.`,
+            taskId: task.id,
+            createdAtUtc: new Date().toISOString()
+          });
+        }
+      });
+    });
+  }
+
+  async function refreshCommentNotifications() {
+    const tasks = state.allGroupTasks.slice(0, 100);
+    const timelines = await Promise.all(tasks.map(async (task) => ({
+      task,
+      events: await apiRequest(`/api/tasks/${task.id}/timeline`)
+    })));
+    const found = [];
+    timelines.forEach(({ task, events }) => {
+      (events || []).filter((event) => event.eventType === "ProofCommented" &&
+        event.actorName !== state.currentUser?.fullName).forEach((event) => found.push({ task, event }));
+    });
+
+    const storedIds = state.commentEventIds;
+    if (!state.commentNotificationsInitialized) {
+      state.commentEventIds = Array.from(new Set([...storedIds, ...found.map(({ event }) => event.id)])).slice(-300);
+      state.commentNotificationsInitialized = true;
+    } else {
+      found.forEach(({ task, event }) => {
+        if (state.commentEventIds.includes(event.id)) return;
+        let metadata = {};
+        try {
+          metadata = JSON.parse(event.metadataJson || "{}");
+        } catch (error) {
+          console.warn("Ignoring malformed proof-comment notification metadata.", error);
+        }
+        addNotification({
+          id: `comment:${event.id}`,
+          kind: "comment",
+          title: "New review comment",
+          body: `A teammate commented on #${task.taskNumber} ${task.title}.`,
+          taskId: task.id,
+          submissionId: metadata.submissionId || null,
+          createdAtUtc: event.createdAtUtc
+        });
+        state.commentEventIds.push(event.id);
+      });
+      state.commentEventIds = Array.from(new Set(state.commentEventIds)).slice(-300);
+    }
+    const key = `gatedtask.commentEvents.${state.currentUser?.id}`;
+    if (state.currentUser) localStorage.setItem(key, JSON.stringify(state.commentEventIds));
+  }
+
+  async function refreshNotifications() {
+    if (!state.currentUser) return;
+    refreshDeadlineNotifications();
+    try {
+      await refreshCommentNotifications();
+    } catch (error) {
+      console.error("Could not refresh review-comment notifications.", error);
+    }
+    renderNotifications();
+  }
+
+  function startNotificationPolling() {
+    if (state.notificationTimer) clearInterval(state.notificationTimer);
+    const key = getNotificationStorageKey();
+    try {
+      state.notifications = key ? JSON.parse(localStorage.getItem(key) || "[]") : [];
+      const eventsKey = `gatedtask.commentEvents.${state.currentUser?.id}`;
+      state.commentEventIds = JSON.parse(localStorage.getItem(eventsKey) || "[]");
+      if (!Array.isArray(state.notifications)) state.notifications = [];
+      if (!Array.isArray(state.commentEventIds)) state.commentEventIds = [];
+    } catch (error) {
+      console.warn("Saved notification data could not be loaded.", error);
+      state.notifications = [];
+      state.commentEventIds = [];
+    }
+    state.commentNotificationsInitialized = false;
+    refreshNotifications();
+    state.notificationTimer = setInterval(refreshNotifications, 60_000);
   }
 
   function initTheme() {
@@ -232,6 +427,32 @@
     return `${(n / (1024 * 1024)).toFixed(1)} MB`;
   }
 
+  function normalizeDateInput(value) {
+    const raw = String(value ?? "").trim();
+    if (!raw) return "";
+    let year;
+    let month;
+    let day;
+    let match = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(raw);
+    if (match) {
+      year = Number(match[1]);
+      month = Number(match[2]);
+      day = Number(match[3]);
+    } else {
+      match = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(raw);
+      if (!match) return null;
+      month = Number(match[1]);
+      day = Number(match[2]);
+      year = Number(match[3]);
+    }
+
+    const date = new Date(Date.UTC(year, month - 1, day));
+    if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) {
+      return null;
+    }
+    return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+  }
+
   const LANG_EXT_MAP = {
     ".cs": { key: "cs", label: "C#" },
     ".js": { key: "js", label: "JavaScript" },
@@ -265,7 +486,7 @@
   };
 
   const SUPPORTED_UPLOAD_EXTENSIONS = new Set([
-    ".pdf", ".docx", ".zip", ".png", ".jpg", ".jpeg", ".webp", ".gif",
+    ".pdf", ".docx", ".rtf", ".xlsx", ".pptx", ".zip", ".png", ".jpg", ".jpeg", ".webp", ".gif",
     ...Object.keys(LANG_EXT_MAP)
   ]);
 
@@ -278,6 +499,9 @@
     ".py": "Python",
     ".pdf": "PDF Document",
     ".docx": "Word Document",
+    ".rtf": "Rich Text Document",
+    ".xlsx": "Spreadsheet",
+    ".pptx": "Presentation",
     ".zip": "ZIP Archive",
     ".png": "PNG Image",
     ".jpg": "JPEG Image",
@@ -706,28 +930,39 @@
 
   /** Escapes plain text and wraps any persisted annotation excerpts in colored <mark> tags. */
   function applyTextHighlights(rawText, annotations, blockIndex = null) {
-    const safe = escapeHtml(rawText || "");
+    const text = rawText || "";
     if (!Array.isArray(annotations) || annotations.length === 0) {
-      return safe;
+      return escapeHtml(text);
     }
 
     const relevant = annotations.filter((a) =>
       a.annotationKind === "highlight" &&
       a.selectedText &&
-      (blockIndex === null || a.pageOrBlockIndex === null || a.pageOrBlockIndex === blockIndex)
+      (blockIndex === null || a.pageOrBlockIndex === blockIndex || a.pageOrBlockIndex === null)
     );
 
-    let html = safe;
+    const ranges = [];
     for (const ann of relevant) {
-      const target = escapeHtml(ann.selectedText);
-      if (!target || target.length < 2) continue;
-      const idx = html.indexOf(target);
-      if (idx >= 0) {
-        const mark = `<mark class="doc-highlight hl-${escapeHtml(ann.highlightColor || "yellow")}" data-ann-id="${ann.id}" title="${escapeHtml(ann.commentBody || "Highlighted excerpt")}">${target}</mark>`;
-        html = html.slice(0, idx) + mark + html.slice(idx + target.length);
+      const target = String(ann.selectedText);
+      if (target.length < 2) continue;
+      let start = Number.isInteger(ann.startOffset) ? ann.startOffset : -1;
+      let end = Number.isInteger(ann.endOffset) ? ann.endOffset : -1;
+      if (start < 0 || end <= start || text.slice(start, end) !== target) {
+        start = text.indexOf(target);
+        end = start + target.length;
       }
+      if (start < 0 || ranges.some((range) => start < range.end && end > range.start)) continue;
+      ranges.push({ start, end, ann });
     }
-    return html;
+    ranges.sort((left, right) => left.start - right.start);
+
+    let html = "";
+    let cursor = 0;
+    ranges.forEach(({ start, end, ann }) => {
+      html += `${escapeHtml(text.slice(cursor, start))}<mark class="doc-highlight" style="--annotation-color:${escapeHtml(ann.highlightColor || "#f59e0b")}" data-ann-id="${escapeHtml(ann.id)}" title="${escapeHtml(ann.commentBody || "Highlighted excerpt")}">${escapeHtml(text.slice(start, end))}</mark>`;
+      cursor = end;
+    });
+    return html + escapeHtml(text.slice(cursor));
   }
 
   /** Computes a GitHub-style unified line diff using longest common subsequence (LCS). */
@@ -915,6 +1150,10 @@
     } else {
       state.selectedTask = null;
       renderTaskDetail();
+    }
+    if (state.currentUser) {
+      refreshDeadlineNotifications();
+      renderNotifications();
     }
   }
 
@@ -1408,7 +1647,7 @@
       if (exts.length > 0 && exts.length <= 3) {
         formatLabel = exts.join(", ");
       } else if (exts.length > 3) {
-        const docs = new Set([".pdf", ".docx", ".txt", ".md"]);
+        const docs = new Set([".pdf", ".docx", ".rtf", ".xlsx", ".pptx", ".html", ".htm", ".txt", ".md"]);
         const imgs = new Set([".png", ".jpg", ".jpeg", ".webp", ".gif"]);
         const hasDocs = exts.some((x) => docs.has(x));
         const hasImgs = exts.some((x) => imgs.has(x));
@@ -1989,15 +2228,21 @@
     if (blocks.length === 0) {
       return `<p class="muted-text">No readable text blocks found in this document.</p>`;
     }
-    return blocks.map((b, idx) => {
+    let anchorIndex = 0;
+    return blocks.map((b) => {
       if (b.blockType === "heading") {
         const tag = `h${Math.min(4, Math.max(1, b.headingLevel || 2))}`;
-        return `<${tag} data-block-idx="${idx}">${applyTextHighlights(b.text, annotations, idx)}</${tag}>`;
+        const index = anchorIndex++;
+        return `<${tag} data-block-idx="${index}">${applyTextHighlights(b.text, annotations, index)}</${tag}>`;
       }
       if (b.blockType === "table" && Array.isArray(b.rows)) {
-        return `<table class="docx-table" data-block-idx="${idx}"><tbody>${b.rows.map((r) => `<tr>${r.map((c) => `<td>${applyTextHighlights(c, annotations, idx)}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
+        return `<table class="docx-table"><tbody>${b.rows.map((r) => `<tr>${r.map((c) => {
+          const index = anchorIndex++;
+          return `<td data-block-idx="${index}">${applyTextHighlights(c, annotations, index)}</td>`;
+        }).join("")}</tr>`).join("")}</tbody></table>`;
       }
-      return `<p data-block-idx="${idx}">${applyTextHighlights(b.text, annotations, idx)}</p>`;
+      const index = anchorIndex++;
+      return `<p data-block-idx="${index}">${applyTextHighlights(b.text, annotations, index)}</p>`;
     }).join("");
   }
 
@@ -2100,10 +2345,26 @@
     const overlaps = (start, end) => ranges.some((r) => start < r.end && end > r.start);
 
     annotations.forEach((ann) => {
-      const needle = (ann.selectedText || "").replace(/\r\n/g, "\n").trim();
-      if (!needle) return;
+      const needle = (ann.selectedText || "").replace(/\r\n/g, "\n");
+      if (!needle.trim()) return;
 
-      let idx = fullText.indexOf(needle);
+      let idx = -1;
+      if (Number.isInteger(ann.startLine) && Number.isInteger(ann.startCol) &&
+          Number.isInteger(ann.endLine) && Number.isInteger(ann.endCol)) {
+        const visibleLines = Array.from(codeBox.querySelectorAll(".code-line .line-code"));
+        if (visibleLines.length === lineEls.length &&
+            ann.startLine >= 1 && ann.endLine >= ann.startLine &&
+            ann.endLine <= visibleLines.length) {
+          const startLineIndex = ann.startLine - 1;
+          const endLineIndex = ann.endLine - 1;
+          const startOffset = visibleLines.slice(0, startLineIndex)
+            .reduce((total, line) => total + line.textContent.length + 1, 0) + ann.startCol;
+          const endOffset = visibleLines.slice(0, endLineIndex)
+            .reduce((total, line) => total + line.textContent.length + 1, 0) + ann.endCol;
+          if (endOffset > startOffset && fullText.slice(startOffset, endOffset) === needle) idx = startOffset;
+        }
+      }
+      if (idx < 0) idx = fullText.indexOf(needle);
       let matchLen = needle.length;
       if (idx === -1) {
         idx = fullText.toLowerCase().indexOf(needle.toLowerCase());
@@ -2143,7 +2404,8 @@
         target = target.splitText(op.start);
       }
       const mark = document.createElement("mark");
-      mark.className = `doc-highlight hl-${op.ann.highlightColor || "yellow"}`;
+      mark.className = "doc-highlight";
+      mark.style.setProperty("--annotation-color", op.ann.highlightColor || "#f59e0b");
       mark.dataset.annId = String(op.ann.id || "");
       if (op.ann.commentBody) mark.title = op.ann.commentBody;
       target.parentNode.insertBefore(mark, target);
@@ -2268,7 +2530,8 @@
     try {
       const data = await apiRequest(`/api/proofs/${submission.id}/inspect`);
       let annotations = Array.isArray(data.annotations) ? data.annotations : [];
-      let selectedHighlightColor = "yellow";
+      let selectedHighlightColor = HIGHLIGHT_PALETTE[0].hex;
+      let currentFileId = String(submission.id);
       let pdfViewMode = data.pdfPreview?.pages?.length > 0 ? "highlight" : "native";
 
       const titleText = data.title || data.originalFileName || data.externalUrl || "Proof submission";
@@ -2304,11 +2567,21 @@
         const isNativePdf = data.previewKind === "pdf" && pdfViewMode === "native";
         return `
           <div class="highlight-toolbar">
-            <div class="highlight-swatches" role="group" aria-label="Highlight colors">
+            <div class="highlight-swatches">
               <span class="meta-text">Highlight:</span>
-              ${["yellow", "green", "blue", "pink"].map((c) => `
-                <button type="button" class="hl-swatch hl-swatch-${c} ${selectedHighlightColor === c ? "active" : ""}" data-hl-color="${c}" title="Highlight color: ${c}"></button>
-              `).join("")}
+              <div class="highlight-palette-control">
+                <button type="button" id="btnHighlightPalette" class="highlight-palette-trigger" aria-expanded="false" aria-controls="highlightPaletteMenu">
+                  <span id="selectedHighlightColorPreview" class="highlight-color-preview" style="--annotation-color:${selectedHighlightColor}"></span>
+                  <span id="selectedHighlightColorName">Amber</span><span aria-hidden="true">▾</span>
+                </button>
+                <div id="highlightPaletteMenu" class="highlight-palette-menu hidden" role="group" aria-label="Highlight color">
+                  ${HIGHLIGHT_PALETTE.map((color) => `
+                    <button type="button" class="highlight-palette-option" data-hl-color="${color.hex}" data-hl-name="${color.name}">
+                      <span class="highlight-color-preview" style="--annotation-color:${color.hex}"></span>${color.name}
+                    </button>
+                  `).join("")}
+                </div>
+              </div>
               <button type="button" id="btnHighlightSelection" class="btn btn-secondary btn-xs" ${isNativePdf ? "disabled title=\"Switch to Highlight View to highlight PDF text\"" : ""}>Highlight Selection</button>
             </div>
             ${getHighlightMetaHint()}
@@ -2513,8 +2786,13 @@
       let mainCodeController = null;
       let zipCodeController = null;
       let currentZipEntry = null;
+      const getCurrentFileAnnotations = () => annotations.filter((annotation) =>
+        !annotation.fileId
+          ? currentFileId === String(submission.id)
+          : annotation.fileId === currentFileId);
 
       const renderDocSurface = () => {
+        const fileAnnotations = getCurrentFileAnnotations();
         if (data.previewKind === "code" && mainCodeController) {
           mainCodeController.refreshHighlights();
           return;
@@ -2525,17 +2803,17 @@
             zipCodeController.refreshHighlights();
           } else if (zipPreviewEl && currentZipEntry.previewKind === "docx") {
             const pane = zipPreviewEl.querySelector(".docx-viewer");
-            if (pane) pane.innerHTML = renderDocxBlocksHtml(currentZipEntry.docxPreview, annotations);
+            if (pane) pane.innerHTML = renderDocxBlocksHtml(currentZipEntry.docxPreview, fileAnnotations);
           } else if (zipPreviewEl && currentZipEntry.previewKind === "pdf" && currentZipEntry.pdfPreview?.pages?.length) {
             const pane = zipPreviewEl.querySelector(".pdf-pages-viewer");
-            if (pane) pane.innerHTML = renderPdfPagesHtml(currentZipEntry.pdfPreview, annotations);
+            if (pane) pane.innerHTML = renderPdfPagesHtml(currentZipEntry.pdfPreview, fileAnnotations);
           }
           return;
         }
         if (!docSurface) return;
         if (data.previewKind === "pdf") {
           if (pdfViewMode === "highlight") {
-            docSurface.innerHTML = `<div class="pdf-pages-viewer doc-selectable-pane">${renderPdfPagesHtml(data.pdfPreview, annotations)}</div>`;
+            docSurface.innerHTML = `<div class="pdf-pages-viewer doc-selectable-pane">${renderPdfPagesHtml(data.pdfPreview, fileAnnotations)}</div>`;
           } else {
             const canSwitchHl = Boolean(data.pdfPreview?.pages?.length);
             docSurface.innerHTML = `
@@ -2554,31 +2832,32 @@
             });
           }
         } else if (data.previewKind === "docx") {
-          docSurface.innerHTML = `<div class="docx-viewer doc-selectable-pane">${renderDocxBlocksHtml(data.docxPreview, annotations)}</div>`;
+          docSurface.innerHTML = `<div class="docx-viewer doc-selectable-pane">${renderDocxBlocksHtml(data.docxPreview, fileAnnotations)}</div>`;
         } else if (data.previewKind === "text") {
-          docSurface.innerHTML = `<div class="docx-viewer doc-selectable-pane"><p data-block-idx="0">${applyTextHighlights(data.contentText || data.textContent || "", annotations, 0)}</p></div>`;
+          docSurface.innerHTML = `<div class="docx-viewer doc-selectable-pane"><p data-block-idx="0">${applyTextHighlights(data.contentText || data.textContent || "", fileAnnotations, 0)}</p></div>`;
         }
       };
 
       const renderCommentsFeed = (highlightNewId = null) => {
-        commentsCountBadge.textContent = String(annotations.length);
-        if (annotations.length === 0) {
+        const visibleAnnotations = getCurrentFileAnnotations();
+        commentsCountBadge.textContent = String(visibleAnnotations.length);
+        if (visibleAnnotations.length === 0) {
           commentsFeed.innerHTML = supportsDocHighlighting
             ? `<p class="muted-text">Drag across any text or code on the left to highlight &amp; comment, or type a note above.</p>`
             : `<p class="muted-text">No comments yet.</p>`;
           return;
         }
 
-        commentsFeed.innerHTML = annotations.map((ann) => {
+        commentsFeed.innerHTML = visibleAnnotations.map((ann) => {
           const replyCount = Number(ann.replyCount || 0);
           const replyLabel = replyCount > 0 ? `${replyCount} ${replyCount === 1 ? "reply" : "replies"}` : "Reply in thread";
           return `
-            <div class="proof-comment-card ${ann.id === highlightNewId ? "pulse" : ""}" data-feed-ann-id="${ann.id}" title="Click to open comment thread">
+            <div class="proof-comment-card ${ann.id === highlightNewId ? "pulse" : ""}" style="--annotation-color:${escapeHtml(ann.highlightColor || "#f59e0b")}" data-feed-ann-id="${ann.id}" title="Click to open comment thread">
               <div class="proof-comment-head">
                 <span><strong>${escapeHtml(ann.authorName)}</strong> · ${escapeHtml(formatDateTime(ann.createdAtUtc))}</span>
                 <button type="button" class="btn-ghost btn-xs btn-danger-text" data-del-ann="${ann.id}">Remove</button>
               </div>
-              ${ann.selectedText ? `<span class="proof-comment-excerpt hl-${escapeHtml(ann.highlightColor || "yellow")}">“${escapeHtml(ann.selectedText)}”</span>` : ""}
+              ${ann.selectedText ? `<span class="proof-comment-excerpt" style="--annotation-color:${escapeHtml(ann.highlightColor || "#f59e0b")}">“${escapeHtml(ann.selectedText)}”</span>` : ""}
               ${ann.commentBody ? `<p class="proof-comment-body">${escapeHtml(ann.commentBody)}</p>` : ""}
               <div class="proof-comment-foot">
                 <button type="button" class="thread-open-pill" data-open-thread="${ann.id}">${escapeHtml(replyLabel)}</button>
@@ -2598,7 +2877,7 @@
               targetMark.classList.add("hl-pulse");
               setTimeout(() => targetMark.classList.remove("hl-pulse"), 1400);
             }
-            const ann = annotations.find((a) => a.id === annId);
+            const ann = visibleAnnotations.find((a) => a.id === annId);
             if (ann) {
               openCommentThreadDrawer({
                 threadRootId: ann.id,
@@ -2610,7 +2889,7 @@
                 rootTitle: `${ann.authorName} · ${ann.annotationKind === "highlight" ? "Highlight comment" : "Comment"}`,
                 rootBody: ann.commentBody || "",
                 rootExcerpt: ann.selectedText || "",
-                rootColor: ann.highlightColor || "yellow",
+                rootColor: ann.highlightColor || "#f59e0b",
                 onReplyCountChange: (nextCount) => {
                   ann.replyCount = nextCount;
                   renderCommentsFeed();
@@ -2660,6 +2939,8 @@
             body: JSON.stringify({
               authorMemberId: state.selectedActorId || null,
               annotationKind: "comment",
+              fileId: currentFileId,
+              fileType: data.previewKind,
               commentBody: bodyText
             })
           });
@@ -2685,19 +2966,94 @@
             return null;
           }
           const sel = window.getSelection();
-          const selectedText = sel ? sel.toString().replace(/\r\n/g, "\n").trim() : "";
-          const anchorNode = sel?.anchorNode;
+          const range = sel?.rangeCount ? sel.getRangeAt(0) : null;
+          const selectedText = range ? range.toString().replace(/\r\n/g, "\n") : "";
+          const anchorNode = range?.startContainer;
           const pane = anchorNode
             ? (anchorNode.nodeType === Node.ELEMENT_NODE ? anchorNode : anchorNode.parentElement)?.closest(".doc-selectable-pane")
             : null;
-          if (!selectedText || !pane || !viewerPane?.contains(pane)) {
+          if (!selectedText.trim() || !pane || !viewerPane?.contains(pane)) {
             return null;
           }
 
-          const hostBlock = (anchorNode.nodeType === Node.ELEMENT_NODE ? anchorNode : anchorNode.parentElement)?.closest("[data-block-idx]");
+          const endNode = range.endContainer;
+          const startElement = anchorNode.nodeType === Node.ELEMENT_NODE ? anchorNode : anchorNode.parentElement;
+          const endElement = endNode.nodeType === Node.ELEMENT_NODE ? endNode : endNode.parentElement;
+          const hostBlock = startElement?.closest("[data-block-idx]");
+          const endBlock = endElement?.closest("[data-block-idx]");
+          if (hostBlock && endBlock && hostBlock !== endBlock && data.previewKind !== "code") {
+            showToast("Select text within one paragraph, table cell, or PDF page at a time.", "info");
+            return null;
+          }
+
+          const textOffset = (container, node, offset) => {
+            if (!container) return null;
+            const partial = document.createRange();
+            partial.selectNodeContents(container);
+            partial.setEnd(node, offset);
+            return partial.toString().length;
+          };
+          let startOffset = null;
+          let endOffset = null;
+          let startLine = null;
+          let startCol = null;
+          let endLine = null;
+          let endCol = null;
+          if (data.previewKind === "code") {
+            const getLinePosition = (element, node, offset) => {
+              const line = element?.closest(".code-line, .diff-line");
+              const code = line?.querySelector(".line-code");
+              if (!line || !code) return null;
+              const lineIndex = Array.from(pane.querySelectorAll(".code-line, .diff-line")).indexOf(line);
+              const lineNumbers = Array.from(line.querySelectorAll(".line-num"));
+              const lineNumber = line.classList.contains("diff-line")
+                ? Number(lineNumbers[lineNumbers.length - 1]?.textContent)
+                : lineIndex + 1;
+              if (!Number.isInteger(lineNumber) || lineNumber < 1) return null;
+              return { line: lineNumber, col: textOffset(code, node, offset) };
+            };
+            const start = getLinePosition(startElement, range.startContainer, range.startOffset);
+            const end = getLinePosition(endElement, range.endContainer, range.endOffset);
+            if (start && end) {
+              startLine = start.line;
+              startCol = start.col;
+              endLine = end.line;
+              endCol = end.col;
+            }
+          } else if (hostBlock) {
+            const selectionContainer = hostBlock.closest(".pdf-page-card")?.querySelector(".pdf-page-text") || hostBlock;
+            startOffset = textOffset(selectionContainer, range.startContainer, range.startOffset);
+            endOffset = textOffset(selectionContainer, range.endContainer, range.endOffset);
+          }
+
           const blockIdx = hostBlock ? Number(hostBlock.dataset.blockIdx) : null;
-          pendingSelection = { selectedText, blockIdx };
-          excerptPreview.textContent = selectedText.length > 70 ? `“${selectedText.slice(0, 70)}...”` : `“${selectedText}”`;
+          const pageCard = startElement?.closest(".pdf-page-card");
+          let boundingRectsJson = null;
+          if (pageCard && range) {
+            const pageBounds = pageCard.getBoundingClientRect();
+            if (pageBounds.width > 0 && pageBounds.height > 0) {
+              const rectangles = Array.from(range.getClientRects()).map((rect) => ({
+                x: Number(((rect.left - pageBounds.left) / pageBounds.width).toFixed(5)),
+                y: Number(((rect.top - pageBounds.top) / pageBounds.height).toFixed(5)),
+                width: Number((rect.width / pageBounds.width).toFixed(5)),
+                height: Number((rect.height / pageBounds.height).toFixed(5))
+              }));
+              boundingRectsJson = JSON.stringify(rectangles);
+            }
+          }
+          pendingSelection = {
+            selectedText,
+            blockIdx,
+            startOffset,
+            endOffset,
+            startLine,
+            startCol,
+            endLine,
+            endCol,
+            boundingRectsJson
+          };
+          const excerpt = selectedText.trim();
+          excerptPreview.textContent = excerpt.length > 70 ? `“${excerpt.slice(0, 70)}...”` : `“${excerpt}”`;
           popover.classList.remove("hidden");
           if (focusInput) {
             hlCommentInput.focus();
@@ -2719,6 +3075,15 @@
                 highlightColor: selectedHighlightColor,
                 selectedText: pendingSelection.selectedText,
                 pageOrBlockIndex: pendingSelection.blockIdx,
+                fileId: currentFileId,
+                fileType: currentZipEntry?.previewKind || data.previewKind,
+                startOffset: pendingSelection.startOffset,
+                endOffset: pendingSelection.endOffset,
+                startLine: pendingSelection.startLine,
+                startCol: pendingSelection.startCol,
+                endLine: pendingSelection.endLine,
+                endCol: pendingSelection.endCol,
+                boundingRectsJson: pendingSelection.boundingRectsJson,
                 commentBody: hlCommentInput.value.trim() || null
               })
             });
@@ -2735,11 +3100,20 @@
           }
         };
 
+        const paletteButton = el.modalBody.querySelector("#btnHighlightPalette");
+        const paletteMenu = el.modalBody.querySelector("#highlightPaletteMenu");
+        paletteButton.addEventListener("click", () => {
+          const expanded = paletteButton.getAttribute("aria-expanded") === "true";
+          paletteButton.setAttribute("aria-expanded", String(!expanded));
+          paletteMenu.classList.toggle("hidden", expanded);
+        });
         el.modalBody.querySelectorAll("[data-hl-color]").forEach((swatch) => {
           swatch.addEventListener("click", () => {
-            el.modalBody.querySelectorAll("[data-hl-color]").forEach((s) => s.classList.remove("active"));
-            swatch.classList.add("active");
             selectedHighlightColor = swatch.dataset.hlColor;
+            el.modalBody.querySelector("#selectedHighlightColorName").textContent = swatch.dataset.hlName;
+            el.modalBody.querySelector("#selectedHighlightColorPreview").style.setProperty("--annotation-color", selectedHighlightColor);
+            paletteMenu.classList.add("hidden");
+            paletteButton.setAttribute("aria-expanded", "false");
             if (!pendingSelection) {
               captureSelection(false);
             }
@@ -2842,6 +3216,7 @@
         const loadZipEntry = async (entryPath) => {
           currentZipEntry = null;
           zipCodeController = null;
+          currentFileId = entryPath;
           zipPreview.innerHTML = `<div class="docx-viewer"><p class="muted-text">Loading ${escapeHtml(entryPath)}...</p></div>`;
           try {
             const entry = await apiRequest(`/api/proofs/${submission.id}/zip-entry?path=${encodeURIComponent(entryPath)}`);
@@ -2866,20 +3241,23 @@
                 {
                   originalText: entry.contentText,
                   langKey: entry.language || "txt",
-                  getAnnotations: () => annotations
+                  getAnnotations: getCurrentFileAnnotations
                 }
               );
             } else if (entry.previewKind === "docx") {
-              zipPreview.innerHTML = `${breadcrumbHtml}<div class="docx-viewer doc-selectable-pane">${renderDocxBlocksHtml(entry.docxPreview, annotations)}</div>`;
+              zipPreview.innerHTML = `${breadcrumbHtml}<div class="docx-viewer doc-selectable-pane">${renderDocxBlocksHtml(entry.docxPreview, getCurrentFileAnnotations())}</div>`;
+            } else if (entry.previewKind === "text") {
+              zipPreview.innerHTML = `${breadcrumbHtml}<div class="docx-viewer doc-selectable-pane"><p data-block-idx="0">${applyTextHighlights(entry.contentText || "", getCurrentFileAnnotations(), 0)}</p></div>`;
             } else if (entry.previewKind === "image") {
               zipPreview.innerHTML = `${breadcrumbHtml}<div class="image-viewer-frame"><img class="img-fit" src="${escapeHtml(entry.contentUrl)}" alt="${escapeHtml(entry.name)}" /></div>`;
             } else if (entry.previewKind === "pdf") {
               zipPreview.innerHTML = entry.pdfPreview && entry.pdfPreview.pages?.length
-                ? `${breadcrumbHtml}<div class="pdf-pages-viewer doc-selectable-pane">${renderPdfPagesHtml(entry.pdfPreview, annotations)}</div>`
+                ? `${breadcrumbHtml}<div class="pdf-pages-viewer doc-selectable-pane">${renderPdfPagesHtml(entry.pdfPreview, getCurrentFileAnnotations())}</div>`
                 : `${breadcrumbHtml}<object class="pdf-viewer" data="${escapeHtml(entry.contentUrl)}" type="application/pdf"><iframe class="pdf-viewer" src="${escapeHtml(entry.contentUrl)}" title="${escapeHtml(entry.name)}"></iframe></object>`;
             } else {
               zipPreview.innerHTML = `${breadcrumbHtml}<div class="docx-viewer"><p class="muted-text">Binary file inside archive (${escapeHtml(formatBytes(entry.uncompressedBytes))}).</p></div>`;
             }
+            renderCommentsFeed();
           } catch (err) {
             zipPreview.innerHTML = `<div class="docx-viewer"><p class="muted-text">Failed to preview entry: ${escapeHtml(err.message)}</p></div>`;
           }
@@ -2919,7 +3297,7 @@
           originalText: data.contentText,
           previousText: data.previousContentText,
           langKey: data.codeLanguage || "txt",
-          getAnnotations: () => annotations
+          getAnnotations: getCurrentFileAnnotations
         });
       }
 
@@ -3343,7 +3721,7 @@
       rootTimestamp = null,
       rootBody = "",
       rootExcerpt = "",
-      rootColor = "yellow",
+      rootColor = "#f59e0b",
       onReplyCountChange = null
     } = opts;
 
@@ -3386,7 +3764,7 @@
                 <span class="discord-starter-tag">${escapeHtml(threadKind === "timeline" ? "Activity" : "Highlight")}</span>
                 ${rootTime ? `<span class="discord-msg-time">${escapeHtml(rootTime)}</span>` : ""}
               </div>
-              ${rootExcerpt ? `<span class="proof-comment-excerpt hl-${escapeHtml(rootColor)}">“${escapeHtml(rootExcerpt)}”</span>` : ""}
+              ${rootExcerpt ? `<span class="proof-comment-excerpt" style="--annotation-color:${escapeHtml(rootColor)}">“${escapeHtml(rootExcerpt)}”</span>` : ""}
               ${rootBody ? `<p class="thread-reply-body">${escapeHtml(rootBody)}</p>` : `<p class="meta-text" style="margin:0;">Highlighted excerpt</p>`}
             </div>
           </div>
@@ -3665,15 +4043,34 @@
     }
   }
 
-  /** Renders the ClickUp-style monthly Calendar view placing dated tasks on calendar cells + unscheduled tray. */
-  function renderCalendarView() {
-    const year = state.calendarYear;
-    const month = state.calendarMonth;
+  function initializeCalendarSelectors() {
     const monthNames = [
       "January", "February", "March", "April", "May", "June",
       "July", "August", "September", "October", "November", "December"
     ];
-    el.calMonthTitle.textContent = `${monthNames[month]} ${year}`;
+    el.calMonthSelect.innerHTML = monthNames.map((name, month) =>
+      `<option value="${month}">${name}</option>`).join("");
+    const years = [];
+    for (let year = 1900; year <= 2100; year++) {
+      years.push(`<option value="${year}">${year}</option>`);
+    }
+    el.calYearSelect.innerHTML = years.join("");
+    el.calMonthSelect.addEventListener("change", () => {
+      state.calendarMonth = Number(el.calMonthSelect.value);
+      renderCalendarView();
+    });
+    el.calYearSelect.addEventListener("change", () => {
+      state.calendarYear = Number(el.calYearSelect.value);
+      renderCalendarView();
+    });
+  }
+
+  /** Renders the ClickUp-style monthly Calendar view placing dated tasks on calendar cells + unscheduled tray. */
+  function renderCalendarView() {
+    const year = state.calendarYear;
+    const month = state.calendarMonth;
+    el.calMonthSelect.value = String(month);
+    el.calYearSelect.value = String(year);
 
     const tasksSource = state.calendarStatusFilter
       ? state.allGroupTasks.filter((t) => t.status === state.calendarStatusFilter)
@@ -3686,6 +4083,7 @@
         unscheduled.push(t);
         return;
       }
+
       const dateKey = String(t.dueDateUtc).slice(0, 10);
       if (!tasksByDate.has(dateKey)) tasksByDate.set(dateKey, []);
       tasksByDate.get(dateKey).push(t);
@@ -3861,9 +4259,21 @@
           <label class="field-label">Assignee
             <select name="assignedMemberId" class="select-input">${memberOptions}</select>
           </label>
-          <label class="field-label">Due date (optional)
-            <input name="dueDateUtc" type="date" class="text-input" value="${dueValue}" />
-          </label>
+          <div class="field-label task-date-field">
+            <label for="taskDueDateInput">Due date (optional)</label>
+            <span class="date-input-row">
+              <input id="taskDueDateInput" name="dueDateUtc" type="text" inputmode="numeric" class="text-input" value="${dueValue}" placeholder="YYYY-MM-DD or MM/DD/YYYY" autocomplete="off" />
+              <button id="btnOpenTaskDatePicker" class="btn btn-secondary btn-xs" type="button" aria-expanded="false" aria-controls="taskDatePickerPopover">Calendar</button>
+            </span>
+            <div id="taskDatePickerPopover" class="task-date-picker-popover hidden">
+              <div class="task-date-picker-selects">
+                <label class="visually-hidden" for="taskDateMonth">Month</label><select id="taskDateMonth" class="select-input" aria-label="Deadline month"></select>
+                <label class="visually-hidden" for="taskDateYear">Year</label><select id="taskDateYear" class="select-input" aria-label="Deadline year"></select>
+              </div>
+              <div class="task-date-picker-weekdays" aria-hidden="true"><span>Su</span><span>Mo</span><span>Tu</span><span>We</span><span>Th</span><span>Fr</span><span>Sa</span></div>
+              <div id="taskDatePickerDays" class="task-date-picker-days"></div>
+            </div>
+          </div>
         </div>
 
         <div class="modal-attachment-box">
@@ -3964,6 +4374,61 @@
 
       renderCoverPreview();
       renderRefQueue();
+      const dueDateInput = root.querySelector('[name="dueDateUtc"]');
+      const datePicker = root.querySelector("#taskDatePickerPopover");
+      const monthSelect = root.querySelector("#taskDateMonth");
+      const yearSelect = root.querySelector("#taskDateYear");
+      const daysGrid = root.querySelector("#taskDatePickerDays");
+      const openDatePicker = root.querySelector("#btnOpenTaskDatePicker");
+      const monthLabels = [
+        "January", "February", "March", "April", "May", "June",
+        "July", "August", "September", "October", "November", "December"
+      ];
+      monthSelect.innerHTML = monthLabels.map((label, month) => `<option value="${month}">${label}</option>`).join("");
+      const yearOptions = [];
+      for (let year = 1900; year <= 2100; year++) yearOptions.push(`<option value="${year}">${year}</option>`);
+      yearSelect.innerHTML = yearOptions.join("");
+      const initialDueDate = normalizeDateInput(dueDateInput.value);
+      const pickerDate = initialDueDate ? new Date(`${initialDueDate}T00:00:00Z`) : new Date();
+      monthSelect.value = String(pickerDate.getUTCMonth());
+      yearSelect.value = String(pickerDate.getUTCFullYear());
+      const renderTaskDatePicker = () => {
+        const year = Number(yearSelect.value);
+        const month = Number(monthSelect.value);
+        const offset = new Date(Date.UTC(year, month, 1)).getUTCDay();
+        const days = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+        const selectedDate = normalizeDateInput(dueDateInput.value);
+        daysGrid.innerHTML = `${Array.from({ length: offset }, () => `<span class="task-date-picker-empty" aria-hidden="true"></span>`).join("")}${Array.from({ length: days }, (_, index) => {
+          const day = index + 1;
+          const date = `${year}-${String(month + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+          return `<button type="button" class="task-date-picker-day ${selectedDate === date ? "is-selected" : ""}" data-task-date="${date}">${day}</button>`;
+        }).join("")}`;
+        daysGrid.querySelectorAll("[data-task-date]").forEach((button) => {
+          button.addEventListener("click", () => {
+            dueDateInput.value = button.dataset.taskDate;
+            datePicker.classList.add("hidden");
+            openDatePicker.setAttribute("aria-expanded", "false");
+          });
+        });
+      };
+      renderTaskDatePicker();
+      dueDateInput.addEventListener("blur", () => {
+        const normalized = normalizeDateInput(dueDateInput.value);
+        if (normalized) {
+          dueDateInput.value = normalized;
+          const parsed = new Date(`${normalized}T00:00:00Z`);
+          monthSelect.value = String(parsed.getUTCMonth());
+          yearSelect.value = String(parsed.getUTCFullYear());
+          renderTaskDatePicker();
+        }
+      });
+      monthSelect.addEventListener("change", renderTaskDatePicker);
+      yearSelect.addEventListener("change", renderTaskDatePicker);
+      openDatePicker.addEventListener("click", () => {
+        const opening = datePicker.classList.contains("hidden");
+        datePicker.classList.toggle("hidden", !opening);
+        openDatePicker.setAttribute("aria-expanded", String(opening));
+      });
 
       coverInput.addEventListener("change", () => {
         const file = coverInput.files?.[0];
@@ -4008,12 +4473,17 @@
       root.querySelector("#taskForm").addEventListener("submit", async (e) => {
         e.preventDefault();
         const fd = new FormData(e.target);
+        const dueDateValue = normalizeDateInput(fd.get("dueDateUtc"));
+        if (dueDateValue === null) {
+          showToast("Enter a valid date as YYYY-MM-DD or MM/DD/YYYY.", "error");
+          return;
+        }
         const payload = {
           title: fd.get("title"),
           description: fd.get("description"),
           priority: fd.get("priority"),
           assignedMemberId: fd.get("assignedMemberId") || null,
-          dueDateUtc: fd.get("dueDateUtc") ? new Date(fd.get("dueDateUtc") + "T23:59:59Z").toISOString() : null,
+          dueDateUtc: dueDateValue ? new Date(dueDateValue + "T23:59:59Z").toISOString() : null,
           actorMemberId: state.selectedActorId || null
         };
 
@@ -4060,7 +4530,7 @@
   }
 
   const FILE_EXTENSION_GROUPS = [
-    { key: "docs", label: "Documents & Notes", exts: [".pdf", ".docx", ".txt", ".md"] },
+    { key: "docs", label: "Documents & Notes", exts: [".pdf", ".docx", ".rtf", ".xlsx", ".pptx", ".html", ".htm", ".txt", ".md"] },
     { key: "code", label: "Code & Config", exts: [".cs", ".js", ".ts", ".jsx", ".tsx", ".html", ".css", ".py", ".java", ".cpp", ".c", ".h", ".sql", ".json", ".xml", ".yaml", ".yml", ".sh", ".ps1"] },
     { key: "archives", label: "Archives", exts: [".zip"] },
     { key: "images", label: "Images", exts: [".png", ".jpg", ".jpeg", ".webp", ".gif"] }
@@ -4409,7 +4879,177 @@
     el.authErrorBanner.classList.add("hidden");
   }
 
+  function updateRegistrationPasswordFeedback() {
+    const password = el.registerPassword.value;
+    const hasLength = password.length >= 8;
+    const hasSpecial = /[\p{P}\p{S}]/u.test(password);
+    el.registerPasswordChecklist.querySelector('[data-password-rule="length"]').classList.toggle("is-valid", hasLength);
+    el.registerPasswordChecklist.querySelector('[data-password-rule="special"]').classList.toggle("is-valid", hasSpecial);
+    const confirmation = el.registerConfirmPassword.value;
+    el.registerConfirmFeedback.textContent = confirmation
+      ? (confirmation === password ? "Passwords match." : "Passwords do not match.")
+      : "";
+    el.registerConfirmFeedback.classList.toggle("is-valid", Boolean(confirmation) && confirmation === password);
+  }
+
+  function wirePasswordVisibility(root = document) {
+    root.querySelectorAll("[data-toggle-password]").forEach((button) => {
+      button.addEventListener("click", () => {
+        const input = root.querySelector(`#${button.dataset.togglePassword}`);
+        if (!input) return;
+        const reveal = input.type === "password";
+        input.type = reveal ? "text" : "password";
+        const path = button.querySelector("path");
+        if (path) {
+          path.setAttribute("d", reveal
+            ? "M3 3l18 18M10.6 10.6a2 2 0 0 0 2.8 2.8M9.9 5.2A10.7 10.7 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3.1 3.8M6.2 6.2C3.5 8 2 12 2 12s3.5 7 10 7c1.6 0 3-.4 4.2-1"
+            : "M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Zm10-3a3 3 0 1 0 0 6 3 3 0 0 0 0-6Z");
+        }
+        button.setAttribute("aria-label", `${reveal ? "Hide" : "Show"} password`);
+        button.setAttribute("aria-pressed", String(reveal));
+      });
+    });
+  }
+
+  function openSettingsModal() {
+    const prefs = getUserPreferences();
+    const selectedLeads = new Set(prefs.deadlineLeads.map(Number));
+    openModal("Settings", `
+      <div class="settings-grid">
+        <section class="settings-section">
+          <h3>Profile details</h3>
+          <p class="muted-text">Update the name shown to your team. Your sign-in email stays the same.</p>
+          <form id="settingsProfileForm" class="form-stack">
+            <label class="field-label">Full name
+              <input name="fullName" class="text-input" maxlength="100" required value="${escapeHtml(state.currentUser.fullName)}" />
+            </label>
+            <label class="field-label">Email
+              <input class="text-input" value="${escapeHtml(state.currentUser.email)}" readonly />
+            </label>
+            <button type="submit" class="btn btn-primary btn-sm">Save profile</button>
+          </form>
+        </section>
+
+        <section class="settings-section">
+          <h3>Password &amp; security</h3>
+          <p class="muted-text">Use at least 8 characters and one special character.</p>
+          <form id="settingsPasswordForm" class="form-stack">
+            <label class="field-label">Current password
+              <span class="password-input-wrap"><input id="settingsCurrentPassword" name="currentPassword" type="password" class="text-input" required autocomplete="current-password" /><button class="password-toggle" type="button" data-toggle-password="settingsCurrentPassword" aria-label="Show password" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Zm10-3a3 3 0 1 0 0 6 3 3 0 0 0 0-6Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></svg></button></span>
+            </label>
+            <label class="field-label">New password
+              <span class="password-input-wrap"><input id="settingsNewPassword" name="newPassword" type="password" class="text-input" required minlength="8" autocomplete="new-password" /><button class="password-toggle" type="button" data-toggle-password="settingsNewPassword" aria-label="Show password" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Zm10-3a3 3 0 1 0 0 6 3 3 0 0 0 0-6Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></svg></button></span>
+            </label>
+            <ul id="settingsPasswordChecklist" class="password-checklist" aria-live="polite">
+              <li data-password-rule="length">8+ characters</li><li data-password-rule="special">At least 1 special character</li>
+            </ul>
+            <label class="field-label">Confirm new password
+              <span class="password-input-wrap"><input id="settingsConfirmPassword" name="confirmPassword" type="password" class="text-input" required minlength="8" autocomplete="new-password" /><button class="password-toggle" type="button" data-toggle-password="settingsConfirmPassword" aria-label="Show password" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Zm10-3a3 3 0 1 0 0 6 3 3 0 0 0 0-6Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></svg></button></span>
+            </label>
+            <p id="settingsConfirmFeedback" class="password-feedback" aria-live="polite"></p>
+            <button type="submit" class="btn btn-secondary btn-sm">Change password</button>
+          </form>
+        </section>
+
+        <section class="settings-section">
+          <h3>Notification preferences</h3>
+          <p class="muted-text">Choose when GatedTask reminds you about an approaching deadline.</p>
+          <form id="settingsPreferencesForm" class="form-stack">
+            <div class="settings-checklist">
+              ${DEFAULT_NOTIFICATION_LEADS.map((hours) => `
+                <label><input type="checkbox" name="deadlineLead" value="${hours}" ${selectedLeads.has(hours) ? "checked" : ""} /> ${hours} hour${hours === 1 ? "" : "s"} before</label>
+              `).join("")}
+            </div>
+            <label class="field-label">Appearance
+              <select id="settingsTheme" class="select-input">
+                <option value="light" ${document.documentElement.dataset.theme === "light" ? "selected" : ""}>Light</option>
+                <option value="dark" ${document.documentElement.dataset.theme === "dark" ? "selected" : ""}>Dark</option>
+              </select>
+            </label>
+            <button type="submit" class="btn btn-primary btn-sm">Save preferences</button>
+          </form>
+        </section>
+      </div>
+    `, (root) => {
+      wirePasswordVisibility(root);
+      const password = root.querySelector("#settingsNewPassword");
+      const confirm = root.querySelector("#settingsConfirmPassword");
+      const checklist = root.querySelector("#settingsPasswordChecklist");
+      const feedback = root.querySelector("#settingsConfirmFeedback");
+      const updatePasswordFeedback = () => {
+        checklist.querySelector('[data-password-rule="length"]').classList.toggle("is-valid", password.value.length >= 8);
+        checklist.querySelector('[data-password-rule="special"]').classList.toggle("is-valid", /[\p{P}\p{S}]/u.test(password.value));
+        feedback.textContent = confirm.value
+          ? (confirm.value === password.value ? "Passwords match." : "Passwords do not match.")
+          : "";
+        feedback.classList.toggle("is-valid", Boolean(confirm.value) && confirm.value === password.value);
+      };
+      password.addEventListener("input", updatePasswordFeedback);
+      confirm.addEventListener("input", updatePasswordFeedback);
+
+      root.querySelector("#settingsProfileForm").addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const fullName = new FormData(event.currentTarget).get("fullName");
+        try {
+          state.currentUser = await apiRequest("/api/auth/profile", {
+            method: "PUT",
+            body: JSON.stringify({ fullName })
+          });
+          el.userBadgeAvatar.textContent = state.currentUser.avatarInitials;
+          el.userBadgeName.textContent = state.currentUser.fullName;
+          showToast("Profile details saved.", "success");
+        } catch (error) {
+          showToast(error.message, "error");
+        }
+      });
+
+      root.querySelector("#settingsPasswordForm").addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const values = new FormData(event.currentTarget);
+        if (values.get("confirmPassword") !== values.get("newPassword")) {
+          feedback.textContent = "Passwords do not match.";
+          feedback.classList.remove("is-valid");
+          return;
+        }
+        try {
+          await apiRequest("/api/auth/password", {
+            method: "POST",
+            body: JSON.stringify({
+              currentPassword: values.get("currentPassword"),
+              newPassword: values.get("newPassword")
+            })
+          });
+          event.currentTarget.reset();
+          updatePasswordFeedback();
+          showToast("Password updated.", "success");
+        } catch (error) {
+          showToast(error.message, "error");
+        }
+      });
+
+      root.querySelector("#settingsTheme").addEventListener("change", (event) => applyTheme(event.target.value));
+      root.querySelector("#settingsPreferencesForm").addEventListener("submit", (event) => {
+        event.preventDefault();
+        const values = new FormData(event.currentTarget);
+        const deadlineLeads = values.getAll("deadlineLead").map(Number);
+        const saved = getUserPreferences();
+        localStorage.setItem(`gatedtask.preferences.${state.currentUser.id}`, JSON.stringify({
+          ...saved,
+          deadlineLeads,
+          appearance: document.documentElement.dataset.theme
+        }));
+        refreshDeadlineNotifications();
+        renderNotifications();
+        showToast("Preferences saved.", "success");
+      });
+    }, "wide");
+  }
+
   function showAuthScreen(mode = "login") {
+    if (state.notificationTimer) {
+      clearInterval(state.notificationTimer);
+      state.notificationTimer = null;
+    }
     state.currentUser = null;
     state.selectedActorId = null;
     el.appShell.classList.add("hidden");
@@ -4419,11 +5059,16 @@
 
   async function enterWorkspace(user) {
     state.currentUser = user;
+    const preferences = getUserPreferences();
+    if (preferences.appearance === "light" || preferences.appearance === "dark") {
+      applyTheme(preferences.appearance);
+    }
     el.userBadgeAvatar.textContent = user.avatarInitials || "GT";
     el.userBadgeName.textContent = user.fullName || user.email;
     el.authScreen.classList.add("hidden");
     el.appShell.classList.remove("hidden");
     await loadGroups();
+    startNotificationPolling();
   }
 
   async function bootstrapWorkspace() {
@@ -4438,6 +5083,9 @@
   [el.tabAuthLogin, el.tabAuthRegister].forEach((btn) => {
     btn.addEventListener("click", () => setAuthMode(btn.dataset.authTab));
   });
+  wirePasswordVisibility(document);
+  el.registerPassword.addEventListener("input", updateRegistrationPasswordFeedback);
+  el.registerConfirmPassword.addEventListener("input", updateRegistrationPasswordFeedback);
 
   el.btnAuthThemeToggle.addEventListener("click", () => {
     const current = document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
@@ -4470,6 +5118,16 @@
     e.preventDefault();
     el.authErrorBanner.classList.add("hidden");
     const fd = new FormData(e.target);
+    if (String(fd.get("password")) !== String(fd.get("confirmPassword"))) {
+      el.authErrorBanner.textContent = "Passwords do not match.";
+      el.authErrorBanner.classList.remove("hidden");
+      return;
+    }
+    if (String(fd.get("password")).length < 8 || !/[\p{P}\p{S}]/u.test(String(fd.get("password")))) {
+      el.authErrorBanner.textContent = "Password must be at least 8 characters and contain a special character.";
+      el.authErrorBanner.classList.remove("hidden");
+      return;
+    }
     try {
       const user = await apiRequest("/api/auth/register", {
         method: "POST",
@@ -4497,9 +5155,25 @@
     showAuthScreen("login");
   });
 
+  el.btnNotifications.addEventListener("click", () => {
+    const opening = el.notificationsMenu.classList.contains("hidden");
+    el.notificationsMenu.classList.toggle("hidden", !opening);
+    el.btnNotifications.setAttribute("aria-expanded", String(opening));
+  });
+  el.btnMarkNotificationsRead.addEventListener("click", () => {
+    state.notifications.forEach((notification) => { notification.read = true; });
+    saveNotifications();
+    renderNotifications();
+  });
+  el.btnSettings.addEventListener("click", openSettingsModal);
+
   document.addEventListener("click", (e) => {
     if (!el.spaceSwitcher.contains(e.target)) {
       closeSpaceSwitcher();
+    }
+    if (!e.target.closest(".notification-control")) {
+      el.notificationsMenu.classList.add("hidden");
+      el.btnNotifications.setAttribute("aria-expanded", "false");
     }
   });
 
@@ -4632,6 +5306,7 @@
     }
   });
 
+  initializeCalendarSelectors();
   initTheme();
   bootstrapWorkspace();
 })();

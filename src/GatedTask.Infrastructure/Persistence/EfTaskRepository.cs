@@ -700,7 +700,8 @@ public sealed class EfTaskRepository : IGatedTaskRepository
         await using var cmd = AppDbContext.CreateCommand(conn, null,
             """
             SELECT Id, SubmissionId, TaskId, AuthorMemberId, AuthorName, AnnotationKind,
-                   HighlightColor, SelectedText, PageOrBlockIndex, StartOffset, EndOffset,
+                   HighlightColor, SelectedText, FileId, FileType, CommentThreadId,
+                   PageOrBlockIndex, StartOffset, EndOffset, StartLine, StartCol, EndLine, EndCol, BoundingRectsJson,
                    CommentBody, CreatedAtUtc
             FROM ProofAnnotations
             WHERE SubmissionId = @SubmissionId
@@ -726,11 +727,13 @@ public sealed class EfTaskRepository : IGatedTaskRepository
                 """
                 INSERT INTO ProofAnnotations (
                     Id, SubmissionId, TaskId, AuthorMemberId, AuthorName, AnnotationKind,
-                    HighlightColor, SelectedText, PageOrBlockIndex, StartOffset, EndOffset,
+                    HighlightColor, SelectedText, FileId, FileType, CommentThreadId,
+                    PageOrBlockIndex, StartOffset, EndOffset, StartLine, StartCol, EndLine, EndCol, BoundingRectsJson,
                     CommentBody, CreatedAtUtc)
                 VALUES (
                     @Id, @SubmissionId, @TaskId, @AuthorMemberId, @AuthorName, @AnnotationKind,
-                    @HighlightColor, @SelectedText, @PageOrBlockIndex, @StartOffset, @EndOffset,
+                    @HighlightColor, @SelectedText, @FileId, @FileType, @CommentThreadId,
+                    @PageOrBlockIndex, @StartOffset, @EndOffset, @StartLine, @StartCol, @EndLine, @EndCol, @BoundingRectsJson,
                     @CommentBody, @CreatedAtUtc);
                 """,
                 ("@Id", annotation.Id.ToString()),
@@ -741,9 +744,17 @@ public sealed class EfTaskRepository : IGatedTaskRepository
                 ("@AnnotationKind", annotation.AnnotationKind),
                 ("@HighlightColor", annotation.HighlightColor),
                 ("@SelectedText", annotation.SelectedText),
+                ("@FileId", annotation.FileId),
+                ("@FileType", annotation.FileType),
+                ("@CommentThreadId", annotation.CommentThreadId.ToString()),
                 ("@PageOrBlockIndex", annotation.PageOrBlockIndex),
                 ("@StartOffset", annotation.StartOffset),
                 ("@EndOffset", annotation.EndOffset),
+                ("@StartLine", annotation.StartLine),
+                ("@StartCol", annotation.StartCol),
+                ("@EndLine", annotation.EndLine),
+                ("@EndCol", annotation.EndCol),
+                ("@BoundingRectsJson", annotation.BoundingRectsJson),
                 ("@CommentBody", annotation.CommentBody),
                 ("@CreatedAtUtc", FormatDate(annotation.CreatedAtUtc)));
             await cmd.ExecuteNonQueryAsync(cancellationToken);
@@ -1073,6 +1084,37 @@ public sealed class EfTaskRepository : IGatedTaskRepository
             ("@Id", userId.ToString()));
         await using var reader = await cmd.ExecuteReaderAsync(cancellationToken);
         return await reader.ReadAsync(cancellationToken) ? MapUserAccount(reader) : null;
+    }
+
+    /// <inheritdoc />
+    public async Task UpdateUserPasswordAsync(UserAccount user, CancellationToken cancellationToken = default)
+    {
+        await using var conn = await _db.OpenConnectionAsync(cancellationToken);
+        await using var cmd = AppDbContext.CreateCommand(conn, null,
+            "UPDATE Users SET PasswordHash = @PasswordHash WHERE Id = @Id;",
+            ("@PasswordHash", user.PasswordHash),
+            ("@Id", user.Id.ToString()));
+
+        if (await cmd.ExecuteNonQueryAsync(cancellationToken) == 0)
+        {
+            throw new ResourceNotFoundException($"User '{user.Id}' was not found.");
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task UpdateUserProfileAsync(UserAccount user, CancellationToken cancellationToken = default)
+    {
+        await using var conn = await _db.OpenConnectionAsync(cancellationToken);
+        await using var cmd = AppDbContext.CreateCommand(conn, null,
+            "UPDATE Users SET FullName = @FullName, AvatarInitials = @AvatarInitials WHERE Id = @Id;",
+            ("@FullName", user.FullName),
+            ("@AvatarInitials", user.AvatarInitials),
+            ("@Id", user.Id.ToString()));
+
+        if (await cmd.ExecuteNonQueryAsync(cancellationToken) == 0)
+        {
+            throw new ResourceNotFoundException($"User '{user.Id}' was not found.");
+        }
     }
 
     /// <inheritdoc />
@@ -1602,7 +1644,15 @@ public sealed class EfTaskRepository : IGatedTaskRepository
         GetNullableInt(r, "StartOffset"),
         GetNullableInt(r, "EndOffset"),
         GetNullableString(r, "CommentBody"),
-        ParseDate(r.GetString(r.GetOrdinal("CreatedAtUtc"))));
+        ParseDate(r.GetString(r.GetOrdinal("CreatedAtUtc"))),
+        GetNullableString(r, "FileId"),
+        GetNullableString(r, "FileType"),
+        GetNullableInt(r, "StartLine"),
+        GetNullableInt(r, "StartCol"),
+        GetNullableInt(r, "EndLine"),
+        GetNullableInt(r, "EndCol"),
+        GetNullableString(r, "BoundingRectsJson"),
+        GetNullableGuid(r, "CommentThreadId"));
 
     private static CommentThreadReply MapThreadReply(SqliteDataReader r) => new(
         Guid.Parse(r.GetString(r.GetOrdinal("Id"))),

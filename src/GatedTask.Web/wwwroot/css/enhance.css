@@ -443,6 +443,110 @@ kbd.gt-key {
   .topbar { padding: 8px 14px; }
 }
 
+/* ---------- Authentication, utility bar, preferences, and annotations ---------- */
+.auth-screen { padding: 32px 24px; }
+.auth-layout {
+  width: min(1040px, 100%);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(360px, 420px);
+  align-items: center;
+  gap: clamp(32px, 7vw, 88px);
+}
+.auth-overview { max-width: 510px; }
+.auth-overview-brand { color: var(--accent-primary); font-size: 15px; font-weight: 750; letter-spacing: .02em; }
+.auth-overview h1 { margin: 18px 0 10px; max-width: 480px; color: var(--text-primary); font-size: clamp(32px, 4vw, 48px); line-height: 1.08; letter-spacing: -.045em; }
+.auth-overview-intro { max-width: 440px; color: var(--text-secondary); font-size: 16px; line-height: 1.6; }
+.auth-overview-points { display: grid; gap: 14px; margin-top: 30px; }
+.auth-overview-points article { padding: 16px 18px; border: 1px solid var(--border-default); border-radius: 12px; background: var(--bg-surface-frosted); }
+.auth-overview-points p { margin: 6px 0 0; color: var(--text-secondary); font-size: 13px; line-height: 1.55; }
+.auth-overview-kicker { color: var(--accent-primary); font-size: 11px; font-weight: 750; letter-spacing: .08em; text-transform: uppercase; }
+.auth-card { max-width: 420px; }
+.password-input-wrap { position: relative; display: block; }
+.password-input-wrap .text-input { padding-right: 58px; }
+.password-toggle { position: absolute; top: 50%; right: 7px; transform: translateY(-50%); display: grid; place-items: center; width: 30px; height: 30px; border: 0; padding: 5px; border-radius: 5px; background: transparent; color: var(--text-muted); cursor: pointer; }
+.password-toggle:hover { background: var(--bg-subtle); color: var(--accent-primary); }
+.password-toggle svg { width: 18px; height: 18px; }
+.password-checklist { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: -5px 0 2px; padding: 0; list-style: none; color: var(--text-muted); font-size: 11.5px; }
+.password-checklist li::before { content: "○"; margin-right: 5px; }
+.password-checklist li.is-valid { color: var(--success-bg); }
+.password-checklist li.is-valid::before { content: "✓"; }
+.password-feedback { min-height: 14px; margin: -6px 0 0; color: var(--danger-fg); font-size: 11.5px; }
+.password-feedback.is-valid { color: var(--success-bg); }
+.topbar-utilities { display: flex; align-items: center; gap: 5px; }
+.action-overflow { position: relative; flex: 0 0 auto; }
+.action-overflow > summary { display: grid; place-items: center; min-width: 32px; min-height: 32px; padding: 0 7px; border: 1px solid var(--border-default); border-radius: 7px; color: var(--text-secondary); font-size: 15px; font-weight: 700; letter-spacing: 1px; line-height: 1; cursor: pointer; list-style: none; }
+.action-overflow > summary::-webkit-details-marker { display: none; }
+.action-overflow[open] > summary, .action-overflow > summary:hover { background: var(--bg-subtle); color: var(--text-primary); }
+.action-overflow-menu { position: absolute; top: calc(100% + 5px); right: 0; z-index: 1250; display: grid; gap: 4px; min-width: 150px; padding: 7px; border: 1px solid var(--border-default); border-radius: 9px; background: var(--bg-elevated); box-shadow: var(--shadow-modal); }
+.action-overflow-menu .btn, .action-overflow-menu .btn-ghost { width: 100%; justify-content: flex-start; }
+.utility-button {
+  position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+  min-height: 34px; padding: 6px 9px; border: 1px solid transparent; border-radius: 8px;
+  background: transparent; color: var(--text-secondary); font: 600 11.5px var(--font-sans); cursor: pointer;
+}
+.utility-button:hover, .utility-button[aria-expanded="true"] { border-color: var(--border-default); background: var(--bg-subtle); color: var(--text-primary); }
+.notification-control { position: relative; }
+.notification-badge { position: absolute; top: -3px; left: 21px; min-width: 16px; height: 16px; padding: 0 4px; display: grid; place-items: center; border: 2px solid var(--bg-surface); border-radius: 999px; background: var(--danger-fg); color: white; font-size: 9px; font-weight: 750; }
+.notification-menu { position: absolute; top: calc(100% + 9px); right: 0; z-index: 1200; width: min(360px, 92vw); max-height: 430px; overflow: auto; padding: 10px; border: 1px solid var(--border-default); border-radius: 12px; background: var(--bg-elevated); box-shadow: var(--shadow-modal); }
+.notification-menu-head { display: flex; justify-content: space-between; align-items: center; padding: 4px 5px 9px; border-bottom: 1px solid var(--border-subtle); color: var(--text-primary); font-size: 13px; }
+.notification-list { display: grid; gap: 5px; padding-top: 6px; }
+.notification-item { display: grid; gap: 4px; width: 100%; padding: 10px; border: 0; border-radius: 8px; background: transparent; color: var(--text-secondary); text-align: left; cursor: pointer; }
+.notification-item:hover { background: var(--bg-hover); }
+.notification-item.is-unread { background: var(--accent-soft); }
+.notification-item strong { color: var(--text-primary); font-size: 12px; }
+.notification-item span, .notification-item small { font-size: 11px; line-height: 1.4; }
+.notification-empty { padding: 16px 8px; text-align: center; }
+.calendar-jump-controls { display: inline-flex; gap: 7px; }
+.calendar-jump-controls .select-input { min-width: 110px; padding: 6px 9px; }
+.calendar-jump-controls #calYearSelect { min-width: 82px; }
+.task-date-field { position: relative; }
+.date-input-row { display: flex; align-items: center; gap: 6px; }
+.date-input-row .text-input { min-width: 0; }
+.task-date-picker-popover { position: absolute; z-index: 1250; width: min(320px, 90vw); margin-top: 5px; padding: 10px; border: 1px solid var(--border-default); border-radius: 10px; background: var(--bg-elevated); box-shadow: var(--shadow-modal); }
+.task-date-picker-selects { display: grid; grid-template-columns: 1fr 90px; gap: 7px; margin-bottom: 10px; }
+.task-date-picker-weekdays, .task-date-picker-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; text-align: center; }
+.task-date-picker-weekdays { margin-bottom: 4px; color: var(--text-muted); font-size: 10px; font-weight: 650; }
+.task-date-picker-day { min-height: 32px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--text-primary); font: 500 11px var(--font-sans); cursor: pointer; }
+.task-date-picker-day:hover { border-color: var(--border-default); background: var(--bg-hover); }
+.task-date-picker-day.is-selected { border-color: var(--accent-primary); background: var(--accent-soft); color: var(--accent-primary); font-weight: 700; }
+.task-date-picker-empty { min-height: 32px; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+.highlight-palette-control { position: relative; }
+.highlight-palette-trigger { display: inline-flex; align-items: center; gap: 7px; min-height: 30px; padding: 4px 8px; border: 1px solid var(--border-default); border-radius: 7px; background: var(--bg-surface); color: var(--text-primary); font: 600 11px var(--font-sans); cursor: pointer; }
+.highlight-color-preview { display: inline-block; flex: 0 0 auto; width: 13px; height: 13px; border: 1px solid color-mix(in srgb, var(--annotation-color) 75%, var(--text-primary)); border-radius: 50%; background: var(--annotation-color); }
+.highlight-palette-menu { position: absolute; top: calc(100% + 5px); left: 0; z-index: 20; display: grid; grid-template-columns: repeat(2, minmax(105px, 1fr)); gap: 3px; min-width: 230px; padding: 6px; border: 1px solid var(--border-default); border-radius: 9px; background: var(--bg-elevated); box-shadow: var(--shadow-modal); }
+.highlight-palette-option { display: flex; align-items: center; gap: 8px; padding: 7px; border: 0; border-radius: 6px; background: transparent; color: var(--text-primary); font: 500 11px var(--font-sans); text-align: left; cursor: pointer; }
+.highlight-palette-option:hover { background: var(--bg-hover); }
+.doc-highlight { background-color: color-mix(in srgb, var(--annotation-color, #f59e0b) 38%, transparent); color: var(--text-primary); }
+.proof-comment-excerpt { border-left: 3px solid var(--annotation-color, #f59e0b); background-color: color-mix(in srgb, var(--annotation-color, #f59e0b) 18%, var(--bg-subtle)); }
+.proof-comment-card { border-left: 3px solid var(--annotation-color, var(--border-default)); }
+.settings-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.settings-section { min-width: 0; padding: 16px; border: 1px solid var(--border-default); border-radius: 10px; background: var(--bg-surface); }
+.settings-section h3 { margin: 0 0 6px; color: var(--text-primary); font-size: 14px; }
+.settings-section > .muted-text { margin: 0 0 12px; font-size: 11.5px; line-height: 1.5; }
+.settings-checklist { display: grid; gap: 8px; color: var(--text-secondary); font-size: 12px; }
+.settings-checklist input { accent-color: var(--accent-primary); }
+.settings-section .form-stack { gap: 10px; }
+.settings-section .field-label { font-size: 11.5px; }
+.topbar-controls { flex-wrap: nowrap; }
+.rail-footer:empty { display: none; }
+
+@media (max-width: 900px) {
+  .auth-layout { grid-template-columns: minmax(0, 1fr) minmax(320px, 400px); gap: 24px; }
+  .auth-overview h1 { font-size: 34px; }
+  .topbar-utilities .utility-button span:not(.notification-badge) { display: none; }
+}
+@media (max-width: 720px) {
+  .auth-layout { grid-template-columns: 1fr; max-width: 440px; gap: 22px; }
+  .auth-overview h1 { margin-top: 8px; font-size: 30px; }
+  .auth-overview-points { grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 16px; }
+  .auth-overview-points article { padding: 12px; }
+  .auth-overview-intro { margin-bottom: 0; font-size: 13px; }
+  .auth-screen { padding: 22px 14px; }
+  .settings-grid { grid-template-columns: 1fr; }
+  .topbar-controls { gap: 4px; }
+}
+
 /* Gate header: keep title on one line, let the ratio text wrap beneath if needed */
 .gate-bar-title-row { flex-wrap: wrap; column-gap: 10px; row-gap: 2px; }
 .gate-bar-title-row strong { white-space: nowrap; }

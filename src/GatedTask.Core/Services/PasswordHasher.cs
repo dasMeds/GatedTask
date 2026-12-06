@@ -16,9 +16,14 @@ public static class PasswordHasher
     /// <summary>Hashes a plaintext password with a random 128-bit salt.</summary>
     public static string Hash(string password)
     {
-        if (string.IsNullOrWhiteSpace(password) || password.Length < 6)
+        if (string.IsNullOrWhiteSpace(password) || password.Length < 8)
         {
-            throw new DomainValidationException("Password must be at least 6 characters long.");
+            throw new DomainValidationException("Password must be at least 8 characters long.");
+        }
+
+        if (!password.Any(character => char.IsPunctuation(character) || char.IsSymbol(character)))
+        {
+            throw new DomainValidationException("Password must contain at least one special character.");
         }
 
         var salt = RandomNumberGenerator.GetBytes(SaltBytes);

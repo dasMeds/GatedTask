@@ -83,6 +83,30 @@ public sealed class UserAccount
     public static UserAccount Register(string fullName, string email, string passwordHash, string defaultRole = "Contributor")
         => new(Guid.NewGuid(), fullName, email, passwordHash, defaultRole, DateTime.UtcNow);
 
+    /// <summary>Replaces the stored password hash after verifying the current password.</summary>
+    public void ChangePassword(string passwordHash)
+    {
+        if (string.IsNullOrWhiteSpace(passwordHash))
+        {
+            throw new DomainValidationException("Password hash is required.");
+        }
+
+        PasswordHash = passwordHash;
+    }
+
+    /// <summary>Updates the user's display name and its derived avatar initials.</summary>
+    public void UpdateProfileDetails(string fullName)
+    {
+        var cleanName = (fullName ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(cleanName) || cleanName.Length > 100)
+        {
+            throw new DomainValidationException("Full name is required and must be at most 100 characters.");
+        }
+
+        FullName = cleanName;
+        AvatarInitials = ComputeInitials(cleanName);
+    }
+
     private static string ComputeInitials(string name)
     {
         var parts = name.Split(' ', StringSplitOptions.RemoveEmptyEntries);
