@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- GatedTask Simplified Shell: MS Teams-style left icon rail, square thumbnails, and ClickUp-style Workspace + Calendar views -->
+<!-- GatedTask Shell: MS Teams-style left icon rail, cover-photo spaces, and ClickUp-style Workspace + Calendar views -->
 <html lang="en" data-theme="light">
 <head>
   <meta charset="UTF-8" />
@@ -176,18 +176,24 @@
               </div>
             </div>
             <button id="btnThemeToggle" class="utility-button" type="button" aria-label="Toggle color theme" title="Switch Dark / Light theme">
-              <span id="themeIcon" aria-hidden="true">☾</span><span id="themeLabel">Dark</span>
-            </button>
-            <button id="btnSettings" class="utility-button" type="button" aria-label="Settings">
-              <svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true"><path d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Zm8 3.5a8 8 0 0 0-.1-1.2l1.5-1.2-1.5-2.6-1.8.7a8 8 0 0 0-2.1-1.2L15.7 4h-3.1l-.3 1.9a8 8 0 0 0-2.1 1.2l-1.8-.7-1.5 2.6 1.5 1.2a8 8 0 0 0 0 2.4l-1.5 1.2 1.5 2.6 1.8-.7a8 8 0 0 0 2.1 1.2l.3 1.9h3.1l.3-1.9a8 8 0 0 0 2.1-1.2l1.8.7 1.5-2.6-1.5-1.2A8 8 0 0 0 20 12Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" /></svg>
-              <span>Settings</span>
+              <span id="themeIcon" aria-hidden="true"></span>
+              <span id="themeLabel">Dark</span>
             </button>
           </div>
 
-          <div class="user-session-chip" id="userSessionChip">
-            <span id="userBadgeAvatar" class="avatar-badge">GT</span>
-            <span id="userBadgeName" class="user-badge-name">Signed in</span>
-            <button id="btnLogout" class="btn-ghost btn-xs" type="button">Sign Out</button>
+          <div class="account-menu" id="accountMenu">
+            <button id="btnAccountMenu" class="account-menu-trigger" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="accountDropdown">
+              <span id="userBadgeAvatar" class="avatar-badge">GT</span>
+              <span id="userBadgeName" class="user-badge-name">Signed in</span>
+              <svg viewBox="0 0 20 20" width="15" height="15" aria-hidden="true"><path d="m5 7.5 5 5 5-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" /></svg>
+            </button>
+            <div class="account-dropdown hidden" id="accountDropdown" role="menu" aria-label="Account options">
+              <button id="btnSettings" class="account-menu-item" type="button" role="menuitem">
+                <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Zm8 3.5a8 8 0 0 0-.1-1.2l1.5-1.2-1.5-2.6-1.8.7a8 8 0 0 0-2.1-1.2L15.7 4h-3.1l-.3 1.9a8 8 0 0 0-2.1 1.2l-1.8-.7-1.5 2.6 1.5 1.2a8 8 0 0 0 0 2.4l-1.5 1.2 1.5 2.6 1.8-.7a8 8 0 0 0 2.1 1.2l.3 1.9h3.1l.3-1.9a8 8 0 0 0 2.1-1.2l1.8.7 1.5-2.6-1.5-1.2A8 8 0 0 0 20 12Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" /></svg>
+                Settings
+              </button>
+              <button id="btnLogout" class="account-menu-item account-menu-signout" type="button" role="menuitem">Sign out</button>
+            </div>
           </div>
         </div>
       </header>
@@ -201,7 +207,6 @@
         <aside class="sidebar">
           <section class="rail-section space-summary">
             <div class="space-card-header">
-              <div id="groupAvatarThumb" class="space-thumb space-thumb-md">--</div>
               <div class="space-heading">
                 <div class="space-meta-row">
                   <span id="groupCourseBadge" class="course-tag">--</span>

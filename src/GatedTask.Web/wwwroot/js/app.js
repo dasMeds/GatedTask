@@ -6,10 +6,12 @@
   const SUPPORTED_NOTIFICATION_LEADS = [1, 12, 24, 48];
   const DEFAULT_NOTIFICATION_LEADS = [24, 12, 1];
   const TUTORIAL_STEPS = [
-    { selector: "#spaceSwitcherBtn", title: "Choose your team space", body: "Switch between project spaces and keep each team’s work together." },
-    { selector: "#btnNewTask", title: "Create a task", body: "Give work a clear owner, deadline, and requirements before proof is submitted." },
-    { selector: "#navCalendar", title: "Plan the timeline", body: "Use the calendar to see dated work, jump to a date, and spot unscheduled tasks." },
-    { selector: "#btnSettings", title: "Make GatedTask yours", body: "Set your profile, appearance, notification preferences, and calendar defaults here." }
+    { selector: "#spacesView .space-directory-card", view: "spaces", title: "Choose a project space", body: "Each space keeps its team, tasks, deadlines, and proof together." },
+    { selector: "#btnNewTask", view: "workspace", title: "Create clear tasks", body: "Give work an owner, deadline, and requirements before proof is submitted." },
+    { selector: ".proof-entry-actions [data-inspect-sub]", fallbackSelector: "#checklistList", view: "workspace", prepareProofReview: true, title: "Review proof side by side", body: "Open Verify to compare a submission, highlight exact text, and keep comments attached." },
+    { selector: "#navCalendar", view: "calendar", title: "Plan the timeline", body: "Jump to any month or date and see tasks on their due days." },
+    { selector: "#btnNotifications", view: "workspace", title: "Stay ahead of deadlines", body: "The bell collects deadline, review-comment, and verification alerts." },
+    { selector: "#btnAccountMenu", view: "workspace", title: "Manage your account", body: "Open this menu for Settings, security, preferences, and sign out." }
   ];
   const HIGHLIGHT_PALETTE = [
     { name: "Amber", hex: "#f59e0b" },
@@ -97,6 +99,9 @@
     appShell: document.querySelector(".app-shell"),
     userBadgeAvatar: document.getElementById("userBadgeAvatar"),
     userBadgeName: document.getElementById("userBadgeName"),
+    accountMenu: document.getElementById("accountMenu"),
+    btnAccountMenu: document.getElementById("btnAccountMenu"),
+    accountDropdown: document.getElementById("accountDropdown"),
     btnLogout: document.getElementById("btnLogout"),
     navWorkspace: document.getElementById("navWorkspace"),
     navCalendar: document.getElementById("navCalendar"),
@@ -122,7 +127,6 @@
     spaceSwitcherMenu: document.getElementById("spaceSwitcherMenu"),
     spaceSearchInput: document.getElementById("spaceSearchInput"),
     spaceSwitcherList: document.getElementById("spaceSwitcherList"),
-    groupAvatarThumb: document.getElementById("groupAvatarThumb"),
     groupCourseBadge: document.getElementById("groupCourseBadge"),
     groupTitle: document.getElementById("groupTitle"),
     groupSlug: document.getElementById("groupSlug"),
@@ -225,11 +229,11 @@
     if (state.currentUser) saveUserPreferences({ appearance: normalized });
 
     if (normalized === "dark") {
-      el.themeIcon.textContent = "☀";
+      el.themeIcon.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>`;
       el.themeLabel.textContent = "Light";
       el.btnThemeToggle.setAttribute("title", "Switch to Light mode");
     } else {
-      el.themeIcon.textContent = "☾";
+      el.themeIcon.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 15.2A8.5 8.5 0 0 1 8.8 3.5 8.8 8.8 0 1 0 20.5 15.2Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
       el.themeLabel.textContent = "Dark";
       el.btnThemeToggle.setAttribute("title", "Switch to Dark mode");
     }
@@ -335,7 +339,17 @@
       if (!task.dueDateUtc || task.status === "Completed") return;
       const dueAt = new Date(task.dueDateUtc).getTime();
       const remaining = dueAt - now;
-      if (remaining <= 0) return;
+      if (remaining <= 0) {
+        addNotification({
+          id: `deadline:${task.id}:overdue`,
+          kind: "deadline",
+          title: "Task overdue",
+          body: `#${task.taskNumber} ${task.title} is overdue.`,
+          taskId: task.id,
+          createdAtUtc: new Date().toISOString()
+        });
+        return;
+      }
       leads.forEach((hours) => {
         if (remaining <= hours * 60 * 60 * 1000) {
           addNotification({
@@ -1355,8 +1369,6 @@
   function renderActiveGroup() {
     const group = getActiveGroup();
     if (!group) {
-      el.groupAvatarThumb.textContent = "--";
-      el.groupAvatarThumb.removeAttribute("style");
       el.groupCourseBadge.textContent = "--";
       el.groupTitle.textContent = "No space selected";
       el.groupSlug.textContent = "";
@@ -1366,9 +1378,6 @@
       return;
     }
 
-    const thumbUrl = resolveSpaceThumbnailUrl(group);
-    el.groupAvatarThumb.setAttribute("style", getGroupAvatarStyle(group));
-    el.groupAvatarThumb.textContent = thumbUrl ? "" : getGroupInitials(group);
     el.groupCourseBadge.textContent = group.courseCode;
     el.groupTitle.textContent = group.name;
     el.groupSlug.textContent = group.repositorySlug;
@@ -2611,7 +2620,6 @@
       let annotations = Array.isArray(data.annotations) ? data.annotations : [];
       let selectedHighlightColor = HIGHLIGHT_PALETTE[0].hex;
       let currentFileId = String(submission.id);
-      let pdfViewMode = data.pdfPreview?.pages?.length > 0 ? "highlight" : "native";
 
       const titleText = data.title || data.originalFileName || data.externalUrl || "Proof submission";
       const fileSubtitle = data.originalFileName && data.title && data.title !== data.originalFileName
@@ -2630,9 +2638,8 @@
         if (data.previewKind === "pdf") {
           return `
             <div class="inline-actions">
-              <button type="button" id="btnPdfHighlightView" class="btn ${pdfViewMode === "highlight" ? "btn-primary" : "btn-secondary"} btn-xs">Highlight View</button>
-              <button type="button" id="btnPdfNativeView" class="btn ${pdfViewMode === "native" ? "btn-primary" : "btn-secondary"} btn-xs">Original PDF</button>
-              <a class="btn btn-secondary btn-xs" href="${escapeHtml(data.contentUrl)}" target="_blank" rel="noopener">Open in New Tab</a>
+              <span class="meta-text">Original PDF + formatted highlight view</span>
+              <a class="btn btn-secondary btn-xs" href="${escapeHtml(data.contentUrl)}" target="_blank" rel="noopener">Open Original PDF</a>
             </div>
           `;
         }
@@ -2643,7 +2650,6 @@
       };
 
       const buildHighlightBarHtml = () => {
-        const isNativePdf = data.previewKind === "pdf" && pdfViewMode === "native";
         return `
           <div class="highlight-toolbar">
             <div class="highlight-swatches">
@@ -2661,7 +2667,7 @@
                   `).join("")}
                 </div>
               </div>
-              <button type="button" id="btnHighlightSelection" class="btn btn-secondary btn-xs" ${isNativePdf ? "disabled title=\"Switch to Highlight View to highlight PDF text\"" : ""}>Highlight Selection</button>
+              <button type="button" id="btnHighlightSelection" class="btn btn-secondary btn-xs">Highlight Selection</button>
             </div>
             ${getHighlightMetaHint()}
           </div>
@@ -2891,25 +2897,47 @@
         }
         if (!docSurface) return;
         if (data.previewKind === "pdf") {
-          if (pdfViewMode === "highlight") {
-            docSurface.innerHTML = `<div class="pdf-pages-viewer doc-selectable-pane">${renderPdfPagesHtml(data.pdfPreview, fileAnnotations)}</div>`;
-          } else {
-            const canSwitchHl = Boolean(data.pdfPreview?.pages?.length);
+          if (!docSurface.querySelector(".pdf-side-by-side")) {
             docSurface.innerHTML = `
-              <div class="highlight-mode-banner">
-                <span>${canSwitchHl
-                  ? "Original PDF view cannot capture text selections inside browser frames."
-                  : "No selectable text could be extracted from this PDF."}</span>
-                ${canSwitchHl ? `<button type="button" id="btnSwitchToHlFromBanner" class="btn btn-primary btn-xs">Switch to Highlight View</button>` : ""}
+              <div class="pdf-side-by-side">
+                <section class="pdf-original-pane" aria-label="Original PDF">
+                  <div class="pdf-pane-heading">Original PDF</div>
+                  <div class="pdf-original-frame">
+                    <iframe class="pdf-viewer" src="${escapeHtml(data.contentUrl)}" title="${escapeHtml(titleText)}"></iframe>
+                    <div id="pdfOriginalHighlights" class="pdf-original-highlights" aria-label="Mirrored highlights"></div>
+                  </div>
+                </section>
+                <section class="pdf-highlight-pane" aria-label="Formatted highlight view">
+                  <div class="pdf-pane-heading">Formatted Highlight View</div>
+                  <div id="pdfHighlightSurface" class="pdf-pages-viewer doc-selectable-pane"></div>
+                  <p class="pdf-highlight-note">Highlights are mirrored from the selectable PDF text layer.</p>
+                </section>
               </div>
-              <object class="pdf-viewer" data="${escapeHtml(data.contentUrl)}" type="application/pdf" aria-label="${escapeHtml(titleText)}">
-                <iframe class="pdf-viewer" src="${escapeHtml(data.contentUrl)}" title="${escapeHtml(titleText)}"></iframe>
-              </object>
             `;
-            docSurface.querySelector("#btnSwitchToHlFromBanner")?.addEventListener("click", () => {
-              el.modalBody.querySelector("#btnPdfHighlightView")?.click();
-            });
           }
+          const highlightSurface = docSurface.querySelector("#pdfHighlightSurface");
+          highlightSurface.innerHTML = renderPdfPagesHtml(data.pdfPreview, fileAnnotations);
+          const originalHighlights = docSurface.querySelector("#pdfOriginalHighlights");
+          const pageCount = Math.max(1, data.pdfPreview?.pages?.length || 1);
+          originalHighlights.innerHTML = fileAnnotations.flatMap((annotation) => {
+            if (!annotation.boundingRectsJson) return [];
+            try {
+              const rects = JSON.parse(annotation.boundingRectsJson);
+              if (!Array.isArray(rects)) return [];
+              const pageIndex = Math.max(0, Number(annotation.pageOrBlockIndex) || 0);
+              return rects.map((rect) => {
+                const x = Math.max(0, Math.min(1, Number(rect.x) || 0));
+                const y = Math.max(0, Math.min(1, Number(rect.y) || 0));
+                const width = Math.max(0.01, Math.min(1 - x, Number(rect.width) || 0));
+                const height = Math.max(0.01, Math.min(1 - y, Number(rect.height) || 0));
+                const style = `--annotation-color:${escapeHtml(annotation.highlightColor || "#f59e0b")};left:${(x * 100).toFixed(3)}%;top:${(((pageIndex + y) / pageCount) * 100).toFixed(3)}%;width:${(width * 100).toFixed(3)}%;height:${((height / pageCount) * 100).toFixed(3)}%`;
+                return `<button type="button" class="pdf-original-highlight" data-ann-id="${escapeHtml(annotation.id)}" style="${style}" aria-label="Open highlight thread: ${escapeHtml(annotation.selectedText || "PDF highlight")}"></button>`;
+              });
+            } catch (error) {
+              console.warn("Ignoring malformed PDF highlight geometry.", error);
+              return [];
+            }
+          }).join("");
         } else if (data.previewKind === "docx") {
           docSurface.innerHTML = `<div class="docx-viewer doc-selectable-pane">${renderDocxBlocksHtml(data.docxPreview, fileAnnotations)}</div>`;
         } else if (data.previewKind === "text") {
@@ -2997,10 +3025,12 @@
 
       // Clicking a highlight inside the viewer scrolls to its comment card
       viewerPane?.addEventListener("click", (ev) => {
-        const mark = ev.target.closest(".doc-highlight[data-ann-id]");
+        const mark = ev.target.closest(".doc-highlight[data-ann-id], .pdf-original-highlight[data-ann-id]");
         if (!mark) return;
         const card = commentsFeed.querySelector(`[data-feed-ann-id="${mark.dataset.annId}"]`);
         if (!card) return;
+        viewerPane.querySelector(`.doc-highlight[data-ann-id="${mark.dataset.annId}"]`)
+          ?.scrollIntoView({ behavior: "smooth", block: "center" });
         card.scrollIntoView({ behavior: "smooth", block: "nearest" });
         card.classList.add("pulse");
         setTimeout(() => card.classList.remove("pulse"), 1400);
@@ -3041,9 +3071,6 @@
         const btnHighlightSelection = el.modalBody.querySelector("#btnHighlightSelection");
 
         const captureSelection = (focusInput = false) => {
-          if (data.previewKind === "pdf" && pdfViewMode === "native") {
-            return null;
-          }
           const sel = window.getSelection();
           const range = sel?.rangeCount ? sel.getRangeAt(0) : null;
           const selectedText = range ? range.toString().replace(/\r\n/g, "\n") : "";
@@ -3199,33 +3226,6 @@
           });
         });
 
-        const btnPdfHl = el.modalBody.querySelector("#btnPdfHighlightView");
-        const btnPdfNative = el.modalBody.querySelector("#btnPdfNativeView");
-        if (btnPdfHl && btnPdfNative) {
-          btnPdfHl.addEventListener("click", () => {
-            pdfViewMode = "highlight";
-            btnPdfHl.className = "btn btn-primary btn-xs";
-            btnPdfNative.className = "btn btn-secondary btn-xs";
-            if (btnHighlightSelection) {
-              btnHighlightSelection.disabled = false;
-              btnHighlightSelection.removeAttribute("title");
-            }
-            renderDocSurface();
-          });
-          btnPdfNative.addEventListener("click", () => {
-            pdfViewMode = "native";
-            btnPdfNative.className = "btn btn-primary btn-xs";
-            btnPdfHl.className = "btn btn-secondary btn-xs";
-            if (btnHighlightSelection) {
-              btnHighlightSelection.disabled = true;
-              btnHighlightSelection.title = "Switch to Highlight View to highlight PDF text";
-            }
-            pendingSelection = null;
-            popover.classList.add("hidden");
-            renderDocSurface();
-          });
-        }
-
         // Automatically surface the quick highlight bar as soon as text/code is selected
         viewerPane?.addEventListener("mouseup", () => {
           setTimeout(() => {
@@ -3235,10 +3235,6 @@
         });
 
         btnHighlightSelection?.addEventListener("click", () => {
-          if (data.previewKind === "pdf" && pdfViewMode === "native") {
-            showToast("Switch to Highlight View to highlight PDF text.", "info");
-            return;
-          }
           if (!captureSelection(true)) {
             showToast("Select text or code inside the left viewer first.", "info");
           }
@@ -4130,10 +4126,11 @@
     el.calMonthSelect.innerHTML = monthNames.map((name, month) =>
       `<option value="${month}">${name}</option>`).join("");
     const years = [];
-    for (let year = 1900; year <= 2100; year++) {
+    for (let year = 2020; year <= 2035; year++) {
       years.push(`<option value="${year}">${year}</option>`);
     }
     el.calYearSelect.innerHTML = years.join("");
+    selectYearOption(el.calYearSelect, state.calendarYear);
     el.calendarDateJump.placeholder = getUserPreferences().dateFormat === "MM/DD/YYYY"
       ? "MM/DD/YYYY or YYYY-MM-DD"
       : "YYYY-MM-DD or MM/DD/YYYY";
@@ -4505,7 +4502,7 @@
       ];
       monthSelect.innerHTML = monthLabels.map((label, month) => `<option value="${month}">${label}</option>`).join("");
       const yearOptions = [];
-      for (let year = 1900; year <= 2100; year++) yearOptions.push(`<option value="${year}">${year}</option>`);
+      for (let year = 2020; year <= 2035; year++) yearOptions.push(`<option value="${year}">${year}</option>`);
       yearSelect.innerHTML = yearOptions.join("");
       const initialDueDate = normalizeDateInput(dueDateInput.value);
       const pickerDate = initialDueDate ? new Date(`${initialDueDate}T00:00:00Z`) : new Date();
@@ -5138,9 +5135,27 @@
       arrow.setAttribute("viewBox", `0 0 ${viewportWidth} ${viewportHeight}`);
       arrowPath.setAttribute("d", `M ${startX} ${startY} Q ${startX} ${controlY} ${endX} ${endY}`);
     };
-    const showStep = () => {
+    const showStep = async () => {
+      const requestedStepIndex = stepIndex;
       const step = TUTORIAL_STEPS[stepIndex];
-      currentTarget = document.querySelector(step.selector);
+      if (step.view && state.activeNav !== step.view) {
+        switchNavView(step.view);
+      }
+      if (step.prepareProofReview && !document.querySelector(step.selector)) {
+        const selectedTaskId = state.selectedTask?.id;
+        for (const task of state.allGroupTasks.filter((item) => item.id !== selectedTaskId)) {
+          try {
+            await loadTaskDetail(task.id);
+          } catch (error) {
+            console.error("Unable to load a task while preparing the proof review tutorial step.", error);
+            continue;
+          }
+          if (stepIndex !== requestedStepIndex || document.querySelector(step.selector)) break;
+        }
+      }
+      if (stepIndex !== requestedStepIndex) return;
+      currentTarget = document.querySelector(step.selector) ||
+        (step.fallbackSelector ? document.querySelector(step.fallbackSelector) : null);
       if (!currentTarget) {
         advance();
         return;
@@ -5424,11 +5439,11 @@
     }
     el.userBadgeAvatar.textContent = user.avatarInitials || "GT";
     el.userBadgeName.textContent = user.fullName || user.email;
-    el.authScreen.classList.add("hidden");
-    el.appShell.classList.remove("hidden");
     applyDensity(preferences.density);
     updateDateFormatInputs();
     await loadGroups();
+    el.authScreen.classList.add("hidden");
+    el.appShell.classList.remove("hidden");
     switchNavView(preferences.defaultView === "calendar" ? "calendar" : "workspace");
     startFirstSignInTutorial();
     startNotificationPolling();
@@ -5438,8 +5453,12 @@
     try {
       const user = await apiRequest("/api/auth/me");
       await enterWorkspace(user);
-    } catch {
+    } catch (err) {
       showAuthScreen("login");
+      if (err.status !== 401) {
+        el.authErrorBanner.textContent = `Unable to load your workspace. Check the connection and try again. ${err.message}`;
+        el.authErrorBanner.classList.remove("hidden");
+      }
     }
   }
 
@@ -5508,15 +5527,6 @@
     }
   });
 
-  el.btnLogout.addEventListener("click", async () => {
-    try {
-      await apiRequest("/api/auth/logout", { method: "POST" });
-    } catch {
-      // Clear local session state even if server already expired cookie.
-    }
-    showAuthScreen("login");
-  });
-
   el.btnNotifications.addEventListener("click", () => {
     const opening = el.notificationsMenu.classList.contains("hidden");
     el.notificationsMenu.classList.toggle("hidden", !opening);
@@ -5527,11 +5537,34 @@
     saveNotifications();
     renderNotifications();
   });
-  el.btnSettings.addEventListener("click", openSettingsModal);
+  el.btnAccountMenu.addEventListener("click", () => {
+    const opening = el.accountDropdown.classList.contains("hidden");
+    el.accountDropdown.classList.toggle("hidden", !opening);
+    el.btnAccountMenu.setAttribute("aria-expanded", String(opening));
+  });
+  el.btnSettings.addEventListener("click", () => {
+    el.accountDropdown.classList.add("hidden");
+    el.btnAccountMenu.setAttribute("aria-expanded", "false");
+    openSettingsModal();
+  });
+  el.btnLogout.addEventListener("click", async () => {
+    el.accountDropdown.classList.add("hidden");
+    el.btnAccountMenu.setAttribute("aria-expanded", "false");
+    try {
+      await apiRequest("/api/auth/logout", { method: "POST" });
+    } catch {
+      // Clear local session state even if server already expired cookie.
+    }
+    showAuthScreen("login");
+  });
 
   document.addEventListener("click", (e) => {
     if (!el.spaceSwitcher.contains(e.target)) {
       closeSpaceSwitcher();
+    }
+    if (!el.accountMenu.contains(e.target)) {
+      el.accountDropdown.classList.add("hidden");
+      el.btnAccountMenu.setAttribute("aria-expanded", "false");
     }
     if (!e.target.closest(".notification-control")) {
       el.notificationsMenu.classList.add("hidden");

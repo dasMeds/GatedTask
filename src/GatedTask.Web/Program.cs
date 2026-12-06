@@ -81,6 +81,23 @@ app.Use(async (context, next) =>
     }
 });
 
+app.Use(async (context, next) =>
+{
+    var path = context.Request.Path.Value;
+    if (path == "/" ||
+        path == "/index.html" ||
+        path == "/js/app.js" ||
+        path == "/js/enhance.js" ||
+        path == "/css/variables.css" ||
+        path == "/css/app.css" ||
+        path == "/css/enhance.css")
+    {
+        context.Response.Headers.CacheControl = "no-cache, no-store, must-revalidate";
+    }
+
+    await next();
+});
+
 app.UseDefaultFiles();
 app.UseStaticFiles();
 
